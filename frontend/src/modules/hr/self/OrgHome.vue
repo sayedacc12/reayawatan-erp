@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../../../api';
 import AppIcon from '../../../components/AppIcon.vue';
 import LaunchCard from '../../../onboarding/LaunchCard.vue';
+import WorkloadPanel from '../../../components/WorkloadPanel.vue';
 import { launchView } from '../../../onboarding/onboarding';
 import { useSession } from '../../../stores/session';
 import { rel } from './ess';
@@ -78,6 +79,11 @@ const canHr = computed(() => session.apps.some((a) => a.code === 'hr' && a.menu.
         <p v-if="!session.apps.length" class="pm-empty">لا توجد أنظمة متاحة لحسابك حاليًا. تواصل مع مدير النظام لمنحك الصلاحيات.</p>
       </section>
     </div>
+
+    <section class="card ess-card" style="margin-bottom: 16px">
+      <h2>مؤشراتي ومهامي وطلباتي المفتوحة</h2>
+      <WorkloadPanel url="/tasks/workload" self compact />
+    </section>
 
     <section class="card oh-link">
       <span class="ic" aria-hidden="true">🪪</span>

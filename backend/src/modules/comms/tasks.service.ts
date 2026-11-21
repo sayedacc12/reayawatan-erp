@@ -246,7 +246,7 @@ export class TasksService {
       .orderBy('t.due_date', 'ASC').limit(50).getMany();
     const soon = addDays(today(), s.taskReminderDays);
     return rows.map((t) => ({
-      id: `task:${t.id}`, group: 'مهامي', link: `/comms/tasks/${t.id}`, at: t.createdAt, urgent: t.dueDate <= soon,
+      id: `task:${t.id}`, group: 'مهامي', link: `/comms/tasks/${t.id}`, at: t.createdAt, urgent: t.dueDate <= soon, confidential: t.isConfidential, viewAny: [P.tasksAll],
       title: t.title, subtitle: `${t.refNo} · ${t.dueDate < today() ? `متأخرة منذ ${t.dueDate}` : `الموعد ${t.dueDate}`}${t.sourceRef ? ` · ${t.sourceRef}` : ''}`,
     }));
   }

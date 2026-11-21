@@ -582,16 +582,16 @@ export class MeetingsService {
     );
     for (const a of approvals) {
       if (!(a.approver ? a.approver === u.id : this.core.can(u, P.approve))) continue;
-      out.push({ id: `mtg-approve:${a.id}`, group: 'خطط اجتماعات للاعتماد', link: `/meetings/m/${a.id}`, at: a.updated_at, urgent: a.date <= addDaysAgo(-3), title: `${a.ref_no}: ${a.title}`, subtitle: `موعده ${a.date}` });
+      out.push({ id: `mtg-approve:${a.id}`, group: 'خطط اجتماعات للاعتماد', link: `/meetings/m/${a.id}`, at: a.updated_at, urgent: a.date <= addDaysAgo(-3), confidential: a.conf, title: `${a.ref_no}: ${a.title}`, subtitle: `موعده ${a.date}` });
     }
-    const mine: { id: string; ref_no: string; title: string; date: string; time: string; status: string; rsvp: string; sign: string; deadline: string | null; at: Date }[] = await this.db.query(
-      `SELECT m.id, m.ref_no, m.title, m.meeting_date::text AS date, m.start_time AS time, m.status, a.rsvp, a.sign_status AS sign, m.sign_deadline::text AS deadline, m.updated_at AS at
+    const mine: { id: string; ref_no: string; title: string; date: string; time: string; status: string; rsvp: string; sign: string; deadline: string | null; at: Date; conf: boolean }[] = await this.db.query(
+      `SELECT m.id, m.ref_no, m.title, m.meeting_date::text AS date, m.start_time AS time, m.status, a.rsvp, a.sign_status AS sign, m.sign_deadline::text AS deadline, m.updated_at AS at, m.is_confidential AS conf
          FROM mtg_attendees a JOIN mtg_meetings m ON m.id = a.meeting_id WHERE a.organization_id = $1 AND a.user_id = $2
           AND ((m.status = 'scheduled' AND a.rsvp = 'pending') OR (m.status = 'signing' AND a.sign_status = 'pending'))`, [org, u.id],
     );
     for (const x of mine) {
-      if (x.status === 'scheduled') out.push({ id: `mtg-rsvp:${x.id}`, group: 'دعوات اجتماعات', link: `/meetings/m/${x.id}`, at: x.at, urgent: x.date <= addDaysAgo(-1), title: `أكّد حضورك: ${x.title}`, subtitle: `${x.ref_no} · ${x.date} الساعة ${x.time}` });
-      else out.push({ id: `mtg-sign:${x.id}`, group: 'محاضر للتوقيع', link: `/meetings/m/${x.id}?tab=minutes`, at: x.at, urgent: !!x.deadline && x.deadline <= today(), title: `وقّع محضر: ${x.title}`, subtitle: `${x.ref_no}${x.deadline ? ` · آخر موعد ${x.deadline}` : ''}` });
+      if (x.status === 'scheduled') out.push({ id: `mtg-rsvp:${x.id}`, group: 'دعوات اجتماعات', link: `/meetings/m/${x.id}`, at: x.at, urgent: x.date <= addDaysAgo(-1), confidential: x.conf, title: `أكّد حضورك: ${x.title}`, subtitle: `${x.ref_no} · ${x.date} الساعة ${x.time}` });
+      else out.push({ id: `mtg-sign:${x.id}`, group: 'محاضر للتوقيع', link: `/meetings/m/${x.id}?tab=minutes`, at: x.at, urgent: !!x.deadline && x.deadline <= today(), confidential: x.conf, title: `وقّع محضر: ${x.title}`, subtitle: `${x.ref_no}${x.deadline ? ` · آخر موعد ${x.deadline}` : ''}` });
     }
     return out;
   }

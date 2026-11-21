@@ -4,6 +4,7 @@ import * as bcrypt from 'bcryptjs';
 import { Repository } from 'typeorm';
 import { OrgUser } from '../auth/decorators';
 import { User } from '../entities';
+import { PermissionResolver } from '../auth/permission-resolver.service';
 import { RolesService } from '../roles/roles.service';
 import { propagatePerson } from './person-sync';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
@@ -16,6 +17,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly roles: RolesService,
+    private readonly resolver: PermissionResolver,
   ) {}
 
   async list(actor: OrgUser) {
@@ -109,6 +111,28 @@ export class UsersService {
 
   private async get(actor: OrgUser, id: string) {
     return this.present(await this.find(actor, id));
+  }
+
+  /**
+   * المستخدم كما يراه النظام (بصلاحياته الفعلية) لحساب ملف عمله. الموقوف يُعرض بلا صلاحيات،
+   * فتظهر مؤشراته وطلباته المسجلة باسمه دون مهام الاعتماد.
+   */
+  async asOrgUser(actor: OrgUser, id: string): Promise<OrgUser> {
+    const user = await this.find(actor, id);
+    const resolved = user.isActive ? await this.resolver.resolve(user.id) : null;
+    if (resolved?.organizationId === actor.organizationId) return resolved as OrgUser;
+    return {
+      id: user.id, organizationId: actor.organizationId, organizationName: actor.organizationName, organizationSlug: actor.organizationSlug,
+      email: user.email, username: user.username, fullName: user.fullName, isSuperadmin: false, isPlatformAdmin: false, permissions: [],
+    };
+  }
+
+  /** كل مستخدمي الجمعية بصلاحياتهم الفعلية (لأعداد جدول المستخدمين) */
+  async allAsOrgUsers(actor: OrgUser): Promise<OrgUser[]> {
+    const rows = await this.users.find({ where: { organizationId: actor.organizationId }, select: { id: true } });
+    const out: OrgUser[] = [];
+    for (const r of rows) out.push(await this.asOrgUser(actor, r.id));
+    return out;
   }
 
   private async find(actor: OrgUser, id: string) {

@@ -393,13 +393,16 @@ export class TransactionsService {
     const out: PendingTask[] = held.map((t) => ({
       id: `txn:${t.id}`, group: 'معاملات بانتظاري', link: `/comms/t/${t.id}`, at: t.holderSince,
       urgent: t.priority !== 'normal' || (!!t.dueDate && t.dueDate < today()),
+      confidential: t.confidentiality === 'confidential' || t.confidentiality === 'top_secret',
+      viewAny: [t.confidentiality === 'normal' ? P.registry : P.registryMedium],
       title: `${t.refNo}: ${t.subject}`, subtitle: `${t.holderPurpose ? PURPOSE_AR[t.holderPurpose] : ''}${t.dueDate ? ` · الموعد ${t.dueDate}` : ''} · ${CONF_AR[t.confidentiality]}`,
     }));
-    const unread: { id: string; ref_no: string; subject: string; doc_type: string; issued_at: Date }[] = await this.db.query(
-      `SELECT id, ref_no, subject, doc_type, issued_at FROM comms_transactions WHERE organization_id = $1 AND status = 'issued'
+    const unread: { id: string; ref_no: string; subject: string; doc_type: string; issued_at: Date; confidentiality: string }[] = await this.db.query(
+      `SELECT id, ref_no, subject, doc_type, issued_at, confidentiality FROM comms_transactions WHERE organization_id = $1 AND status = 'issued'
          AND recipients @> jsonb_build_array(jsonb_build_object('userId', $2::text, 'readAt', null)) ORDER BY issued_at DESC LIMIT 30`, [org, u.id],
     );
-    for (const d of unread) out.push({ id: `dec:${d.id}`, group: 'قرارات وتعاميم للاطلاع', link: `/comms/t/${d.id}`, at: d.issued_at, title: `${DOC_AR[d.doc_type]} ${d.ref_no}: ${d.subject}` });
+    for (const d of unread) out.push({ id: `dec:${d.id}`, group: 'قرارات وتعاميم للاطلاع', link: `/comms/t/${d.id}`, at: d.issued_at, title: `${DOC_AR[d.doc_type]} ${d.ref_no}: ${d.subject}`, confidential: ['confidential', 'top_secret'].includes(d.confidentiality),
+      viewAny: [d.confidentiality === 'normal' ? P.registry : P.registryMedium] });
     return out;
   }
 }

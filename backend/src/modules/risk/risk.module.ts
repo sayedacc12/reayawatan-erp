@@ -1,3 +1,4 @@
+import { RiskWorkload } from './risk.workload';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CoreModule } from '../../core/core.module';
@@ -23,7 +24,7 @@ import { StrategyImportService } from './strategy-import.service';
   imports: [TypeOrmModule.forFeature(RISK_ENTITIES), CoreModule],
   controllers: [RiskController],
   providers: [RiskReports, 
-    RiskCore, RegisterService, ChangeService, ComplianceService, ContinuityService, RiskReportsService, RiskAuditBridge, StrategyImportService,
+    RiskCore, RegisterService, ChangeService, ComplianceService, ContinuityService, RiskReportsService, RiskAuditBridge, StrategyImportService, RiskWorkload,
     { provide: 'RISK_REGISTER_LOOKUP', useExisting: RiskAuditBridge },
   ],
   exports: [RiskCore, RegisterService, StrategyImportService, ChangeService, ComplianceService, ContinuityService, RiskReportsService, RiskAuditBridge, 'RISK_REGISTER_LOOKUP'],

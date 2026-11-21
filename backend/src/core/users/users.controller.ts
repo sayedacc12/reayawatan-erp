@@ -1,7 +1,9 @@
+import { Throttle } from '@nestjs/throttler';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { CurrentOrgUser, OrgUser, RequirePermissions } from '../auth/decorators';
 import { PasswordResetService } from '../auth/password-reset.service';
 import { CORE_PERMISSIONS } from '../core.manifest';
+import { WorkloadService } from '../tasks/workload.service';
 import { AssignmentsService } from './assignments.service';
 import { CreateAssignmentDto, CreateUserDto, UpdateUserDto } from './users.dto';
 import { UsersService } from './users.service';
@@ -12,12 +14,29 @@ export class UsersController {
     private readonly users: UsersService,
     private readonly resets: PasswordResetService,
     private readonly assignments: AssignmentsService,
+    private readonly workload: WorkloadService,
   ) {}
 
   @Get()
   @RequirePermissions(CORE_PERMISSIONS.usersRead)
   list(@CurrentOrgUser() actor: OrgUser) {
     return this.users.list(actor);
+  }
+
+  /** أعداد مهام كل مستخدم ومؤشراته وطلباته المفتوحة (أرقام فقط) لجدول المستخدمين */
+  @Get('workload-counts')
+  @RequirePermissions(CORE_PERMISSIONS.usersRead)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  workloadCounts(@CurrentOrgUser() actor: OrgUser) {
+    return this.workload.counts(actor.organizationId, () => this.users.allAsOrgUsers(actor));
+  }
+
+  /** ملف عمل مستخدم: المؤشرات التي يملكها، ومهامه، وطلباته المفتوحة في كل الأنظمة */
+  @Get(':id/workload')
+  @RequirePermissions(CORE_PERMISSIONS.usersRead)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  async userWorkload(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.workload.view(await this.users.asOrgUser(actor, id), actor);
   }
 
   /** طلبات «نسيت كلمة المرور» من موظفي الشركة وسجل كلمات المرور المؤقتة */

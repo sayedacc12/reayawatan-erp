@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../../api';
 import CountUp from '../../../shared/CountUp.vue';
 import LaunchCard from '../../../onboarding/LaunchCard.vue';
+import WorkloadPanel from '../../../components/WorkloadPanel.vue';
 import { fmtDate, hijri, num, sar } from '../lib';
 import { DAY_AR, DAY_COLOR, KIND_ICON, REQ_COLOR, rel, type ReqRow, type ReqType } from './ess';
 
@@ -167,6 +168,11 @@ const quick = computed(() => data.value?.types.slice(0, 6) ?? []);
         <div class="ess-kpi" style="--a: #6366f1; --i: 4"><span class="ic">⭐</span><span>تقييم الأداء</span><strong>{{ data.performance?.finalScore ?? '—' }}</strong><small>{{ data.performance ? `${data.performance.rating ?? data.performance.statusLabel} · ${data.performance.year}` : 'لا توجد بطاقة بعد' }}</small></div>
         <RouterLink to="/me/requests" class="ess-kpi" style="--a: #a78bfa; --i: 5"><span class="ic">📋</span><span>طلباتي</span><strong>{{ data.requests.pending }} <small>قيد الاعتماد</small></strong><small>{{ data.requests.returned }} معاد · {{ data.requests.approvedThisYear }} معتمد هذا العام</small></RouterLink>
       </div>
+
+      <section class="card ess-card" style="margin-bottom: 16px">
+        <h2>مؤشراتي ومهامي وطلباتي المفتوحة</h2>
+        <WorkloadPanel url="/tasks/workload" self compact />
+      </section>
 
       <div class="ess-grid">
         <section class="card ess-card">

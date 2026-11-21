@@ -35,7 +35,7 @@ export class QualitySeed {
     const docIds = await this.documents(admin, quality, team);
     await this.maps(quality, docIds);
     await this.risks(quality);
-    await this.objectives(quality);
+    await this.objectives(quality, team);
     await this.audits(quality, team);
     await this.ncrs(quality, admin);
     await this.complaints(quality, team);
@@ -339,15 +339,16 @@ export class QualitySeed {
     await risk('opportunity', 'التحول الرقمي الكامل لبوابة المستفيدين', 'إدارة طلبات المستفيدين', 'IT', 4, 3, 'enhance', 'مسؤول التقنية', [act('تفعيل الإشعارات عبر الرسائل النصية', 'مسؤول التقنية', 60)]);
   }
 
-  private async objectives(q: OrgUser) {
+  /** مسؤول كل هدف حساب حقيقي في الشركة التجريبية، فتظهر أهدافه في ملف عمله بشاشة المستخدمين ولوحته */
+  private async objectives(q: OrgUser, team: DemoTeam) {
     const year = Number(today().slice(0, 4));
     const obj = (title: string, kpi: string, unit: string, target: number, direction: 'increase' | 'decrease', department: string, ownerName: string, autoMetric: string | null, baseline: number | null, plan: string) =>
       this.imp.saveObjective(q, { year, title, kpi, unit, target, direction, frequency: 'quarterly', department, ownerName, autoMetric: autoMetric as never, baseline, plan });
-    await obj('رفع رضا المستفيدين عن خدمات الشركة', 'مؤشر رضا المستفيدين من الاستبانات', '%', 85, 'increase', 'QMS', 'رئيس قسم الجودة', 'satisfaction', 78, 'قياس ربع سنوي وتحليل أسئلة التقييم الأقل');
-    await obj('سرعة معالجة الشكاوى', 'متوسط أيام معالجة الشكوى', 'يوم', 7, 'decrease', 'BEN', 'مدير الحالات', 'complaint_days', 12, 'تطبيق الإصدار الجديد من إجراء الشكاوى (7 أيام)');
-    await obj('فاعلية الإجراءات التصحيحية', 'نسبة إغلاق حالات عدم المطابقة', '%', 90, 'increase', 'QMS', 'رئيس قسم الجودة', 'ncr_closed', 70, 'متابعة شهرية للإجراءات المتأخرة');
-    await obj('تنفيذ برنامج المراجعة الداخلية', 'نسبة تنفيذ المراجعات المخططة', '%', 100, 'increase', 'QMS', 'رئيس قسم الجودة', 'audit_done', null, 'برنامج المراجعة السنوي QF-QMS-03');
-    const fast = await obj('تقليص مدة دراسة طلبات المستفيدين', 'نسبة الطلبات المنجزة خلال 15 يومًا', '%', 80, 'increase', 'BEN', 'مدير الحالات', null, 60, 'الاستعانة بالمتطوعين وتنبيهات التأخر');
+    await obj('رفع رضا المستفيدين عن خدمات الشركة', 'مؤشر رضا المستفيدين من الاستبانات', '%', 85, 'increase', 'QMS', q.fullName, 'satisfaction', 78, 'قياس ربع سنوي وتحليل أسئلة التقييم الأقل');
+    await obj('سرعة معالجة الشكاوى', 'متوسط أيام معالجة الشكوى', 'يوم', 7, 'decrease', 'BEN', team.caseManager.fullName, 'complaint_days', 12, 'تطبيق الإصدار الجديد من إجراء الشكاوى (7 أيام)');
+    await obj('فاعلية الإجراءات التصحيحية', 'نسبة إغلاق حالات عدم المطابقة', '%', 90, 'increase', 'QMS', q.fullName, 'ncr_closed', 70, 'متابعة شهرية للإجراءات المتأخرة');
+    await obj('تنفيذ برنامج المراجعة الداخلية', 'نسبة تنفيذ المراجعات المخططة', '%', 100, 'increase', 'QMS', q.fullName, 'audit_done', null, 'برنامج المراجعة السنوي QF-QMS-03');
+    const fast = await obj('تقليص مدة دراسة طلبات المستفيدين', 'نسبة الطلبات المنجزة خلال 15 يومًا', '%', 80, 'increase', 'BEN', team.caseManager.fullName, null, 60, 'الاستعانة بالمتطوعين وتنبيهات التأخر');
     const trained = await obj('توعية الموظفين بنظام الجودة', 'نسبة الموظفين المدربين على إجراءات الجودة', '%', 100, 'increase', 'HR', 'مدير الموارد البشرية', null, 30, 'ورش تدريبية ربع سنوية');
     const quarter = Math.ceil(Number(today().slice(5, 7)) / 3);
     const fastVals = [62, 71, 76, 79];
