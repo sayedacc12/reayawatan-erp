@@ -89,11 +89,16 @@ describe('Accounting', () => {
   });
 
   it('sets up the first fiscal year with vouchers starting at 1', async () => {
+    // غير السنة الأولى: السنة وتواريخها 12 شهرًا وأرقام السندات مطلوبة
+    await http.post(`${A}/setup`).set(as(admin)).send({ isFirstYear: false, receiptStart: 5, paymentStart: 5 }).expect(400);
+    await http.post(`${A}/setup`).set(as(admin)).send({ fiscalYear: 2026, startDate: '2026-01-01', endDate: '2026-06-30', isFirstYear: false, receiptStart: 5, paymentStart: 5 }).expect(400);
+    // السنة الأولى: إعدادات السنة العادية مجمدة ولا يُعتد بها حتى لو كانت ناقصة أو غير صحيحة
     const res = await http.post(`${A}/setup`).set(as(admin)).send({
-      fiscalYear: 2026, startDate: '2026-01-01', endDate: '2026-12-31', isFirstYear: true,
+      fiscalYear: null, startDate: '2026-03-01', endDate: '2026-05-31', isFirstYear: true,
       firstYearStart: '2026-01-01', firstYearEnd: '2026-12-31', taxNumber: '300000000000003',
     }).expect(201);
     ids.year = res.body.years[0].id;
+    expect(res.body.years[0]).toMatchObject({ name: 2026, startDate: '2026-01-01', endDate: '2026-12-31', isFirst: true });
     expect(res.body.taxNumber).toBe('300000000000003');
     await http.post(`${A}/setup`).set(as(admin)).send({ fiscalYear: 2026, startDate: '2026-01-01', endDate: '2026-12-31', isFirstYear: true, firstYearStart: '2026-01-01', firstYearEnd: '2026-12-31' }).expect(409);
     ids.cash = (await http.post(`${A}/cash-accounts`).set(as(admin)).send({

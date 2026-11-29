@@ -88,26 +88,35 @@ export class SetupService {
   /** الإعداد الأول: السنة المالية وتواريخها، والرقم الضريبي، وبداية أرقام سندات القبض والصرف */
   async setup(actor: OrgUser, dto: SetupDto) {
     const org = actor.organizationId;
-    if (dto.endDate <= dto.startDate) throw new BadRequestException('تاريخ نهاية السنة المالية يجب أن يكون بعد تاريخ بدايتها');
-    if (addDays(addMonths(dto.startDate, 12), -1) !== dto.endDate) {
-      throw new BadRequestException('السنة المالية 12 شهرًا: تاريخ النهاية يكون قبل نفس تاريخ البداية في العام التالي بيوم');
-    }
-    let start = dto.startDate;
-    let end = dto.endDate;
+    let name: number;
+    let start: string;
+    let end: string;
     if (dto.isFirstYear) {
+      // السنة الأولى: لا يُعتد بإعدادات السنة المالية العادية، والسنة تُسمى بسنة نهايتها
       if (!dto.firstYearStart || !dto.firstYearEnd) throw new BadRequestException('اكتب تاريخ بداية ونهاية السنة المالية الأولى');
       if (dto.firstYearEnd <= dto.firstYearStart) throw new BadRequestException('نهاية السنة المالية الأولى يجب أن تكون بعد بدايتها');
       if (dto.firstYearEnd > addDays(addMonths(dto.firstYearStart, 24), -1)) throw new BadRequestException('السنة المالية الأولى لا تزيد عن 24 شهرًا');
       start = dto.firstYearStart;
       end = dto.firstYearEnd;
-    } else if (!dto.receiptStart || !dto.paymentStart) {
-      throw new BadRequestException('اكتب أول رقم لسندات القبض وأول رقم لسندات الصرف، تاليًا لآخر رقم في محضر جرد السندات للسنة السابقة');
+      name = Number(end.slice(0, 4));
+    } else {
+      if (!dto.fiscalYear || !dto.startDate || !dto.endDate) throw new BadRequestException('اكتب السنة المالية وتاريخ بدايتها ونهايتها');
+      if (dto.endDate <= dto.startDate) throw new BadRequestException('تاريخ نهاية السنة المالية يجب أن يكون بعد تاريخ بدايتها');
+      if (addDays(addMonths(dto.startDate, 12), -1) !== dto.endDate) {
+        throw new BadRequestException('السنة المالية 12 شهرًا: تاريخ النهاية يكون قبل نفس تاريخ البداية في العام التالي بيوم');
+      }
+      if (!dto.receiptStart || !dto.paymentStart) {
+        throw new BadRequestException('اكتب أول رقم لسندات القبض وأول رقم لسندات الصرف، تاليًا لآخر رقم في محضر جرد السندات للسنة السابقة');
+      }
+      start = dto.startDate;
+      end = dto.endDate;
+      name = dto.fiscalYear;
     }
     this.checkFuture(start);
     await this.db.transaction(async (em) => {
       if (await em.getRepository(FiscalYear).exist({ where: { organizationId: org } })) throw new ConflictException('تم إعداد الافتتاحيات من قبل');
       const year = await em.getRepository(FiscalYear).save(em.create(FiscalYear, {
-        organizationId: org, name: dto.fiscalYear, startDate: start, endDate: end, isFirst: dto.isFirstYear, status: 'open',
+        organizationId: org, name, startDate: start, endDate: end, isFirst: dto.isFirstYear, status: 'open',
       }));
       // السنة الأولى: سندات القبض والصرف تبدأ من 1 تلقائيًا
       await this.createSequences(em, year, dto.isFirstYear ? 1 : dto.receiptStart!, dto.isFirstYear ? 1 : dto.paymentStart!);

@@ -12,14 +12,15 @@ const DateField = (msg: string) => IsDateString({ strict: true }, { message: msg
 // ---------------- الافتتاحيات ----------------
 
 export class SetupDto {
-  @Type(() => Number) @IsInt({ message: 'اكتب السنة المالية بالأرقام، مثل 2026' }) @Min(2000) @Max(2100)
-  fiscalYear!: number;
+  // في السنة الأولى تُجمَّد هذه الحقول الثلاثة ولا يُعتد بها: السنة وتواريخها من إعدادات السنة الأولى
+  @Nullable() @Type(() => Number) @IsInt({ message: 'اكتب السنة المالية بالأرقام، مثل 2026' }) @Min(2000) @Max(2100)
+  fiscalYear?: number | null;
 
-  @DateField('تاريخ بداية السنة المالية غير صحيح')
-  startDate!: string;
+  @Nullable() @DateField('تاريخ بداية السنة المالية غير صحيح')
+  startDate?: string | null;
 
-  @DateField('تاريخ نهاية السنة المالية غير صحيح')
-  endDate!: string;
+  @Nullable() @DateField('تاريخ نهاية السنة المالية غير صحيح')
+  endDate?: string | null;
 
   @IsBoolean()
   isFirstYear!: boolean;

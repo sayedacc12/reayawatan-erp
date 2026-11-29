@@ -36,7 +36,7 @@ export class AccountingSeed {
     const year = Number(now.slice(0, 4));
     const month = Number(now.slice(5, 7));
     const overview = await this.setup.setup(admin, {
-      fiscalYear: year, startDate: `${year}-01-01`, endDate: `${year}-12-31`, isFirstYear: true,
+      isFirstYear: true,
       firstYearStart: `${year}-01-01`, firstYearEnd: `${year}-12-31`, taxNumber: '310123456700003',
     });
     const yearId = overview.years[0].id;
