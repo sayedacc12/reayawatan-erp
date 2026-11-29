@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { api } from '../../../api';
 import ModulePermissionsPane from '../../../components/ModulePermissionsPane.vue';
 import AllowancesPane from '../components/AllowancesPane.vue';
+import ContractTemplatesPane from '../components/ContractTemplatesPane.vue';
 import AttendanceSettingsPane from '../components/AttendanceSettingsPane.vue';
 import DevConfigPane from '../components/DevConfigPane.vue';
 import ExpenseProfilesPane from '../components/ExpenseProfilesPane.vue';
@@ -16,9 +17,9 @@ import '../hr.css';
 import StarterSettings from '../../../components/StarterSettings.vue';
 
 const toast = useToast();
-type Tab = 'structure' | 'services' | 'allowances' | 'profiles' | 'accounting' | 'attendance' | 'development' | 'separation' | 'permissions';
+type Tab = 'structure' | 'services' | 'allowances' | 'profiles' | 'accounting' | 'attendance' | 'development' | 'separation' | 'contracts' | 'permissions';
 const route = useRoute();
-const tab = ref<Tab>((['structure', 'services', 'allowances', 'profiles', 'accounting', 'attendance', 'development', 'separation', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'structure') as Tab);
+const tab = ref<Tab>((['structure', 'services', 'allowances', 'profiles', 'accounting', 'attendance', 'development', 'separation', 'contracts', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'structure') as Tab);
 const levels = ref<string[]>([]);
 onMounted(async () => {
   levels.value = (await api<{ structureLevels: string[] }>('/hr/settings')).structureLevels;
@@ -51,6 +52,7 @@ function move(i: number, d: number) {
       <button :class="['hr-tab', { on: tab === 'attendance' }]" @click="tab = 'attendance'">الحضور وأجهزة البصمة</button>
       <button :class="['hr-tab', { on: tab === 'development' }]" @click="tab = 'development'">التطوير والتدريب</button>
       <button :class="['hr-tab', { on: tab === 'separation' }]" @click="tab = 'separation'">إخلاء الطرف ونهاية الخدمة</button>
+      <button :class="['hr-tab', { on: tab === 'contracts' }]" @click="tab = 'contracts'">نماذج العقود</button>
       <button :class="['hr-tab', { on: tab === 'permissions' }]" @click="tab = 'permissions'">الصلاحيات</button>
     </div>
     <section v-if="tab === 'structure'" class="card pm-panel" style="max-width: 640px">
@@ -73,6 +75,7 @@ function move(i: number, d: number) {
     <DevConfigPane v-else-if="tab === 'development'" />
     <AttendanceSettingsPane v-else-if="tab === 'attendance'" />
     <SeparationConfigPane v-else-if="tab === 'separation'" />
+    <ContractTemplatesPane v-else-if="tab === 'contracts'" />
     <ModulePermissionsPane v-else module="hr" />
   </div>
 </template>

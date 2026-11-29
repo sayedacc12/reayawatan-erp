@@ -1517,8 +1517,84 @@ export class HrSeparation {
   updatedAt!: Date;
 }
 
+/**
+ * نموذج عقد: بنود بعناوين ونصوص فيها متغيرات مثل {{اسم الموظف}} تُعبّأ من ملف الموظف والجمعية واللائحة عند الطباعة.
+ * يأتي لكل جمعية نموذجان جاهزان (عقد العمل الموحد على هيكل منصة قوى، وعقد المتعاون) تعدّلهما وتضيف غيرهما.
+ * kind: لمن يصلح النموذج (staff موظف نظامي، contractor متعاون). officialKey: النص الرسمي الذي بُني منه (للاسترجاع).
+ */
+export const CONTRACT_TEMPLATE_KINDS = ['staff', 'contractor'] as const;
+export type ContractTemplateKind = (typeof CONTRACT_TEMPLATE_KINDS)[number];
+export interface ContractClause { id: string; title: string; body: string }
+export interface ContractTemplateSnapshot {
+  name: string; kind: ContractTemplateKind; description: string | null; clauses: ContractClause[];
+  signatoryName: string | null; signatoryTitle: string | null; city: string | null; isDefault: boolean; isActive: boolean;
+}
+export interface ContractTemplateChange {
+  at: string; actorId: string; actorName: string;
+  action: 'create' | 'update' | 'restore' | 'archive' | 'activate';
+  version: number; before: ContractTemplateSnapshot | null;
+}
+
+@Entity('hr_contract_templates')
+@Index('UQ_hr_contract_templates_name', ['organizationId', 'name'], { unique: true })
+export class HrContractTemplate {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ length: 150 })
+  name!: string;
+
+  @Column({ type: 'varchar', length: 12 })
+  kind!: ContractTemplateKind;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  description!: string | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  clauses!: ContractClause[];
+
+  /** من يوقّع عن الجمعية وصفته، ومدينة تحرير العقد */
+  @Column({ name: 'signatory_name', type: 'varchar', length: 200, nullable: true })
+  signatoryName!: string | null;
+
+  @Column({ name: 'signatory_title', type: 'varchar', length: 200, nullable: true })
+  signatoryTitle!: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  city!: string | null;
+
+  @Column({ name: 'official_key', type: 'varchar', length: 30, nullable: true })
+  officialKey!: string | null;
+
+  /** النموذج المقترح أولًا لهذا النوع عند طباعة عقد موظف */
+  @Column({ name: 'is_default', default: false })
+  isDefault!: boolean;
+
+  @Column({ name: 'is_active', default: true })
+  isActive!: boolean;
+
+  @Column({ type: 'int', default: 1 })
+  version!: number;
+
+  /** سجل التعديلات: من عدّل ومتى، والنموذج قبل التعديل */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: ContractTemplateChange[];
+
+  @Column({ name: 'updated_by_name', type: 'varchar', length: 200, nullable: true })
+  updatedByName!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
 export const HR_ENTITIES = [
-  HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
+  HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
   HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun,
   HrSettings, HrPolicyVersion, HrUnit, HrGrade, HrCompetency, HrJob, HrStaffingPlan, HrEmployee, HrLeaveRequest, HrPerformanceCard,
 ];

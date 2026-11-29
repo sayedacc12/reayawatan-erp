@@ -3,7 +3,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
-import { COMPETENCY_KINDS, CONTRACT_TYPES, EMPLOYMENT_KINDS, PAY_BASES, QIWA_STATUSES } from './entities/hr.entity';
+import { COMPETENCY_KINDS, CONTRACT_TEMPLATE_KINDS, CONTRACT_TYPES, EMPLOYMENT_KINDS, PAY_BASES, QIWA_STATUSES } from './entities/hr.entity';
 import { EOS_REASONS } from './hr-policy';
 
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value));
@@ -853,4 +853,47 @@ export class CandidateDto {
 
   @Nullable() @trim() @IsString() @MaxLength(500)
   note?: string | null;
+}
+
+export class ContractClauseDto {
+  @IsOptional() @IsString() @MaxLength(40)
+  id?: string;
+
+  @trim() @IsString({ message: 'اكتب عنوان البند' }) @MinLength(2, { message: 'اكتب عنوان البند' }) @MaxLength(200)
+  title!: string;
+
+  @IsString({ message: 'اكتب نص البند' }) @MinLength(2, { message: 'اكتب نص البند' }) @MaxLength(6000, { message: 'نص البند طويل جدًا' })
+  body!: string;
+}
+
+export class ContractTemplateDto {
+  @trim() @IsString() @MinLength(3, { message: 'اكتب اسم النموذج' }) @MaxLength(150)
+  name!: string;
+
+  @IsIn(CONTRACT_TEMPLATE_KINDS, { message: 'اختر نوع العقد: موظف نظامي أو متعاون' })
+  kind!: (typeof CONTRACT_TEMPLATE_KINDS)[number];
+
+  @Nullable() @trim() @IsString() @MaxLength(500)
+  description?: string | null;
+
+  @IsArray() @ArrayMinSize(1, { message: 'أضف بندًا واحدًا على الأقل' }) @ArrayMaxSize(60, { message: 'ستون بندًا على الأكثر' })
+  @ValidateNested({ each: true }) @Type(() => ContractClauseDto)
+  clauses!: ContractClauseDto[];
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  signatoryName?: string | null;
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  signatoryTitle?: string | null;
+
+  @Nullable() @trim() @IsString() @MaxLength(100)
+  city?: string | null;
+
+  @IsOptional() @IsBoolean()
+  isDefault?: boolean;
+}
+
+export class ContractTemplateStatusDto {
+  @IsBoolean()
+  isActive!: boolean;
 }

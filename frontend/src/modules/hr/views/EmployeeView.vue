@@ -69,6 +69,7 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
       <div class="pm-actions">
         <span class="pm-pill" :style="{ '--c': STATUS_COLOR[e.status], background: 'rgba(255,255,255,.9)' }">{{ e.status === 'active' ? 'على رأس العمل' : `انتهت خدمته: ${e.terminationLabel}` }}</span>
         <button v-if="e.status === 'active' && session.can(P.employees)" class="btn hr-glow" @click="editing = true">تعديل البيانات</button>
+        <RouterLink v-if="session.can(P.employees) && session.can(P.salaries)" :to="`/hr/employees/${e.id}/contract`" class="btn hr-ghost">📄 عقد العمل</RouterLink>
         <button v-if="e.status === 'active' && session.can(P.separations)" class="btn hr-ghost" @click="openTerminate">إنهاء الخدمة وإخلاء الطرف</button>
       </div>
     </section>

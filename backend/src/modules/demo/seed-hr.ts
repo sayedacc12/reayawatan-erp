@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { AccountsService } from '../accounting/accounts.service';
 import { AttendanceService } from '../hr/attendance.service';
 import { DevelopmentService } from '../hr/development.service';
+import { ContractsService } from '../hr/contracts.service';
 import { HrCore, today } from '../hr/hr-core.service';
 import { defaultPolicy } from '../hr/hr-policy';
 import { OrgService } from '../hr/org.service';
@@ -35,6 +36,7 @@ export class HrSeed {
     private readonly db: DataSource,
     private readonly requests: RequestsService,
     private readonly separations: SeparationService,
+    private readonly contracts: ContractsService,
   ) {}
 
   async run(team: DemoTeam) {
@@ -288,6 +290,32 @@ export class HrSeed {
     await this.seedAttendanceAndPayroll(team, year);
 
     await this.seedSeparation(team, accountantE, accId);
+    await this.seedContracts(team, ceoE);
+  }
+
+  /**
+   * نماذج العقود: النموذجان الجاهزان (عقد العمل الموحد وعقد المتعاون) بممثل الجمعية ومدينتها،
+   * ونموذج إضافي «عقد عمل بدوام جزئي» منسوخ من العقد الموحد ومعدل في بند ساعات العمل، ليظهر أن النماذج مرنة.
+   */
+  private async seedContracts(team: DemoTeam, ceoE: string) {
+    const { admin } = team;
+    const ceo = await this.db.getRepository(HrEmployee).findOneOrFail({ where: { id: ceoE, organizationId: admin.organizationId } });
+    const base = await this.contracts.seedDefaults(admin);
+    const dto = (t: (typeof base)[number], extra: Partial<Parameters<ContractsService['update']>[2]> = {}) => ({
+      name: t.name, kind: t.kind, description: t.description, clauses: t.clauses, isDefault: t.isDefault,
+      signatoryName: ceo.fullName, signatoryTitle: 'المدير التنفيذي', city: 'الرياض', ...extra,
+    });
+    for (const t of base) await this.contracts.update(admin, t.id, dto(t));
+    const staff = base.find((t) => t.kind === 'staff');
+    if (!staff) return;
+    const copy = await this.contracts.duplicate(admin, staff.id);
+    await this.contracts.update(admin, copy.id, dto(staff, {
+      name: 'عقد عمل بدوام جزئي', isDefault: false,
+      description: 'لمن يعمل أقل من نصف ساعات العمل المعتادة، منسوخ من عقد العمل الموحد.',
+      clauses: staff.clauses.map((c) => c.title.includes('ساعات العمل')
+        ? { ...c, body: 'يعمل الطرف الثاني بدوام جزئي بساعات تقل عن نصف ساعات العمل اليومية المعتادة ({{ساعات العمل اليومية}} ساعات)، وفق جدول يتفق عليه الطرفان كتابة.' }
+        : c),
+    }));
   }
 
   /**

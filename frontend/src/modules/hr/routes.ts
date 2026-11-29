@@ -30,6 +30,7 @@ export const hrRoutes: RouteRecordRaw[] = [
   { path: '/hr/requests', component: () => import('./views/RequestsAdminView.vue'), meta: meta('طلبات الموظفين', P.requests) },
   { path: '/hr', component: () => import('./views/DashboardView.vue'), meta: meta('لوحة الموارد البشرية') },
   { path: '/hr/employees', component: () => import('./views/EmployeesView.vue'), meta: meta('الموظفون') },
+  { path: '/hr/employees/:id/contract', component: () => import('./views/ContractPrint.vue'), props: true, meta: { title: 'عقد الموظف', app: 'hr', permission: P.employees } },
   { path: '/hr/employees/:id', component: () => import('./views/EmployeeView.vue'), props: true, meta: meta('ملف الموظف') },
   { path: '/hr/leaves', component: () => import('./views/LeavesView.vue'), meta: meta('الإجازات') },
   { path: '/hr/attendance', component: () => import('./views/AttendanceView.vue'), meta: meta('الحضور والانصراف') },
