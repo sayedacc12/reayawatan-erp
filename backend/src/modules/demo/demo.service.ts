@@ -143,6 +143,8 @@ export class DemoService {
     await this.governance.run(team);
     // مرحلة إتمام الصرف تُفعَّل بعد اكتمال بيانات الأنظمة، مع أمثلتها في سندات الصرف
     await this.accounting.completionExamples(team);
+    // التسويات البنكية بعد اكتمال كل الحركات على البنك
+    await this.accounting.bankRecExamples(team);
     return { team, staff: [...accounts, auditor], portalUsers: [] as { fullName: string; nationalId: string }[], supplierPortal };
   }
 

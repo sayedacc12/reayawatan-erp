@@ -3,19 +3,20 @@ import { DataSource } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { PendingTask, TasksRegistry } from '../../core/tasks/tasks.registry';
 import { ACC_PERMISSIONS as P } from './accounting.manifest';
+import { BankRecService } from './bank-rec.service';
 
 /** مهام النظام المالي في جرس الإشعارات: السندات في مرحلة اعتماد المستخدم */
 @Injectable()
 export class AccountingTasks implements OnModuleInit {
-  constructor(private readonly registry: TasksRegistry, private readonly db: DataSource) {}
+  constructor(private readonly registry: TasksRegistry, private readonly db: DataSource, private readonly bankRecs: BankRecService) {}
 
   onModuleInit() {
     this.registry.register({ module: 'accounting', name: 'النظام المالي', color: '#0ea5e9', collect: (u) => this.collect(u) });
   }
 
   async collect(u: OrgUser): Promise<PendingTask[]> {
-    const [decide, complete] = await Promise.all([this.decisions(u), this.completions(u)]);
-    return [...complete, ...decide];
+    const [decide, complete, recs] = await Promise.all([this.decisions(u), this.completions(u), this.bankRecs.tasks(u)]);
+    return [...complete, ...decide, ...recs];
   }
 
   private async decisions(u: OrgUser): Promise<PendingTask[]> {

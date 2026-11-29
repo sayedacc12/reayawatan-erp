@@ -7,6 +7,9 @@ const meta = (title: string, permission: string = P.read, anyPermission?: string
 /** أي صلاحية من صلاحيات الأصول تكفي للاطلاع */
 const ASSET_READ = [P.assetsRead, P.assetsManage, P.assetsOperate, P.assetsDepreciate, P.assetsCustody, P.assetsMaintain, P.assetsBudget];
 
+/** التسويات البنكية: الإعداد أو الاعتماد أو التقارير */
+const BANK_REC = [P.bankRecPrepare, P.bankRecApprove, P.reports];
+
 export const accountingRoutes: RouteRecordRaw[] = [
   { path: '/accounting', component: () => import('./views/DashboardView.vue'), meta: meta('لوحة النظام المالي') },
   { path: '/accounting/receipts', component: () => import('./views/VouchersView.vue'), props: { kind: 'receipt' }, meta: meta('سندات القبض') },
@@ -25,6 +28,8 @@ export const accountingRoutes: RouteRecordRaw[] = [
   { path: '/accounting/partners', component: () => import('./views/PartnersView.vue'), meta: meta('العملاء والموردون') },
   { path: '/accounting/banks', component: () => import('./views/BanksView.vue'), meta: meta('البنوك والنقدية') },
   { path: '/accounting/setup', component: () => import('./views/SetupView.vue'), meta: meta('الافتتاحيات والسنوات المالية', P.setup, [P.setup, P.closePeriods, P.reopenPeriods, P.read]) },
+  { path: '/accounting/bank-recs', component: () => import('./views/BankRecsView.vue'), meta: meta('التسويات البنكية', P.bankRecPrepare, BANK_REC) },
+  { path: '/accounting/bank-recs/:id', component: () => import('./views/BankRecView.vue'), props: true, meta: meta('التسوية البنكية', P.bankRecPrepare, BANK_REC) },
   { path: '/accounting/inventory', component: () => import('./views/InventoryView.vue'), meta: meta('محضر جرد السندات') },
   // الأصول الثابتة
   { path: '/accounting/assets', component: () => import('./views/assets/AssetsDashboard.vue'), meta: meta('الأصول الثابتة', P.assetsRead, ASSET_READ) },

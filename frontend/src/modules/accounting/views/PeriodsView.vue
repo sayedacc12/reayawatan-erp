@@ -10,11 +10,12 @@ import '../../../shared/module.css';
 import '../acc.css';
 import CloseFlow from '../components/CloseFlow.vue';
 
-interface Month { month: string; closed: boolean; closedAt: string | null; closedByName: string | null; future: boolean; draftEntries: number; openVouchers: number; postedEntries: number }
+interface Month { month: string; closed: boolean; closedAt: string | null; closedByName: string | null; future: boolean; draftEntries: number; openVouchers: number; postedEntries: number; unreconciledBanks?: string[] }
 interface Periods {
   year: { id: string; name: number; status: string; startDate: string; endDate: string; closedAt: string | null; closedByName: string | null;
     reopenedAt: string | null; reopenedByName: string | null; inventory: 'draft' | 'approved' | null };
   months: Month[];
+  bankRecMonthClose?: 'warn' | 'block';
 }
 interface Result extends Periods { done: string[]; failed: { month: string; reason: string }[] }
 
@@ -49,7 +50,7 @@ async function load() {
 watch(() => route.hash, (h) => { if (h === '#year') document.getElementById('year')?.scrollIntoView({ behavior: 'smooth' }); });
 watch(yearId, () => { picked.value = []; failed.value = []; load(); });
 
-const ready = (m: Month) => !m.draftEntries && !m.openVouchers;
+const ready = (m: Month) => !m.draftEntries && !m.openVouchers && !(data.value?.bankRecMonthClose === 'block' && m.unreconciledBanks?.length);
 const pickedOpen = computed(() => data.value?.months.filter((m) => !m.closed && picked.value.includes(m.month)) ?? []);
 const pickedClosed = computed(() => data.value?.months.filter((m) => m.closed && picked.value.includes(m.month)) ?? []);
 const yearOpen = computed(() => data.value?.year.status === 'open');
@@ -157,6 +158,7 @@ async function run(kind: 'close' | 'reopen') {
           <template v-else>
             <span v-if="m.draftEntries" class="warn">{{ m.draftEntries }} قيد غير مرحّل</span>
             <span v-if="m.openVouchers" class="warn">{{ m.openVouchers }} سند لم يُعتمد</span>
+            <span v-if="m.unreconciledBanks?.length" class="warn" :title="m.unreconciledBanks.join('، ')">🏦 {{ m.unreconciledBanks.length }} بنك بلا تسوية معتمدة</span>
             <span v-if="ready(m)" class="meta">{{ m.postedEntries }} قيد مرحّل</span>
           </template>
         </button>

@@ -28,6 +28,8 @@ export const ACC_PERMISSIONS = {
   assetsBudget: 'accounting.assets.budget',
   payables: 'accounting.payables.manage',
   statements: 'accounting.statements.prepare',
+  bankRecPrepare: 'accounting.bankrec.prepare',
+  bankRecApprove: 'accounting.bankrec.approve',
 } as const;
 
 const P = ACC_PERMISSIONS;
@@ -35,7 +37,7 @@ const P = ACC_PERMISSIONS;
 export const accountingManifest: ErpModuleManifest = {
   code: 'accounting',
   name: 'النظام المالي',
-  description: 'الدليل المحاسبي والحسابات التحليلية، القيود والسندات، الترحيل وإغلاق الفترات، البنوك والشركاء والمستودعات',
+  description: 'الدليل المحاسبي والحسابات التحليلية، القيود والسندات، الترحيل وإغلاق الفترات، البنوك والتسويات البنكية والشركاء والمستودعات',
   icon: 'ledger',
   version: '1.0.0',
   alwaysEnabled: true,
@@ -68,6 +70,8 @@ export const accountingManifest: ErpModuleManifest = {
     { code: P.assetsBudget, name: 'الأصول الثابتة: إعداد الموازنة الرأسمالية واعتمادها' },
     { code: P.payables, name: 'مستحقات الموردين: تسجيل فواتير الموردين المطابقة وإلغاء تسجيلها وإصدار سندات سدادها' },
     { code: P.statements, name: 'القوائم المالية: ربط الدليل ببنود القوائم ومشروع توزيع الأرباح وإصدار الملف النهائي للمراجع' },
+    { code: P.bankRecPrepare, name: 'التسويات البنكية: إعداد التسوية وإدخال كشف البنك والمطابقة ورفعها للاعتماد' },
+    { code: P.bankRecApprove, name: 'التسويات البنكية: اعتماد التسوية أو إعادتها للتعديل، وإعادة فتح آخر تسوية معتمدة' },
   ],
   settingsPermission: P.settings,
   menu: [
@@ -84,6 +88,7 @@ export const accountingManifest: ErpModuleManifest = {
     { label: 'قيود فواتير المبيعات', path: '/accounting/documents/sale', permission: P.read, group: 'العمليات' },
     { label: 'ترحيل القيود', path: '/accounting/posting', permission: P.post, group: 'الترحيل والإغلاق' },
     { label: 'إغلاق الفترات', path: '/accounting/periods', permission: P.closePeriods, anyOf: [P.reopenPeriods], group: 'الترحيل والإغلاق' },
+    { label: 'التسويات البنكية', path: '/accounting/bank-recs', permission: P.bankRecPrepare, anyOf: [P.bankRecApprove, P.reports], group: 'الترحيل والإغلاق' },
     { label: 'محاضر جرد السندات', path: '/accounting/inventory', permission: P.read, group: 'الترحيل والإغلاق' },
     { label: 'الحسابات المالية', path: '/accounting/accounts', permission: P.read, group: 'الدليل المحاسبي' },
     { label: 'الحسابات التحليلية', path: '/accounting/analytic', permission: P.read, group: 'الدليل المحاسبي' },

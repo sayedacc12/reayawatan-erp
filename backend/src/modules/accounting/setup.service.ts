@@ -7,6 +7,7 @@ import {
 } from './acc-core.service';
 import { SequencesDto, SetupDto, SetupUpdateDto } from './accounting.dto';
 import { EntriesService } from './entries.service';
+import { BankRecService } from './bank-rec.service';
 import { FiscalYear, JournalEntry, PeriodLock, VoucherInventory, VoucherSequence } from './entities/accounting.entity';
 
 /** فارق بين رصيد نهاية المدة في سنة ورصيد بداية المدة في السنة التالية */
@@ -23,7 +24,7 @@ type OpeningLine = { accountId: string; partnerId: string | null; net: number };
  */
 @Injectable()
 export class SetupService {
-  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService) {}
+  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService, private readonly bankRecs: BankRecService) {}
 
   async overview(actor: OrgUser) {
     const org = actor.organizationId;
@@ -190,6 +191,10 @@ export class SetupService {
       if (drafts) throw new ConflictException(`لا يُغلق الشهر قبل ترحيل كل مستنداته: فيه ${drafts} قيد غير مرحّل. رحّلها أو ألغها أولًا`);
       const open = await this.entries.openVoucherCount(em, org, from, to);
       if (open) throw new ConflictException(`لا يُغلق الشهر قبل ترحيل كل مستنداته: فيه ${open} سند قبض أو صرف لم يكتمل اعتماده أو عليه طلب معلق`);
+      if ((await this.bankRecs.config(org, em)).monthClose === 'block') {
+        const banks = await this.bankRecs.unreconciledBanks(org, month, em);
+        if (banks.length) throw new ConflictException(`لا يُغلق الشهر قبل اعتماد التسوية البنكية لـ: ${banks.join('، ')}`);
+      }
       await em.getRepository(PeriodLock).save(em.create(PeriodLock, { organizationId: org, fiscalYearId: y.id, month, closedByName: actor.fullName }));
     });
     return this.overview(actor);
@@ -212,7 +217,11 @@ export class SetupService {
         WHERE organization_id = $1 AND status = 'posted' AND document_date BETWEEN $2 AND $3 GROUP BY 1`, [org, y.startDate, y.endDate]);
     const n = (rows: { m: string; n: number }[], m: string) => rows.find((r) => r.m === m)?.n ?? 0;
     const now = today().slice(0, 7);
+    const unrec = new Map<string, string[]>();
+    for (const m of monthsBetween(y.startDate, y.endDate).filter((x) => x <= now)) unrec.set(m, await this.bankRecs.unreconciledBanks(org, m));
+    const recCfg = await this.bankRecs.config(org);
     return {
+      bankRecMonthClose: recCfg.monthClose,
       year: {
         id: y.id, name: y.name, status: y.status, startDate: y.startDate, endDate: y.endDate, closedAt: y.closedAt, closedByName: y.closedByName,
         reopenedAt: y.reopenedAt, reopenedByName: y.reopenedByName,
@@ -222,7 +231,7 @@ export class SetupService {
         const lock = locks.find((l) => l.month === m);
         return {
           month: m, closed: !!lock, closedAt: lock?.closedAt ?? null, closedByName: lock?.closedByName ?? null, future: m > now,
-          draftEntries: n(drafts, m), openVouchers: n(open, m), postedEntries: n(posted, m),
+          draftEntries: n(drafts, m), openVouchers: n(open, m), postedEntries: n(posted, m), unreconciledBanks: unrec.get(m) ?? [],
         };
       }),
     };

@@ -95,6 +95,10 @@ export class AccountingSettings {
   @Column({ name: 'payment_completion', default: true })
   paymentCompletion!: boolean;
 
+  /** إعدادات التسويات البنكية (انظر BankRecConfig في bank-rec.entity.ts) */
+  @Column({ name: 'bank_rec_config', type: 'jsonb', default: () => `'{}'` })
+  bankRecConfig!: Record<string, unknown>;
+
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
 }

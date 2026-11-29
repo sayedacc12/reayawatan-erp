@@ -1,5 +1,9 @@
 import { AccountingTasks } from './accounting.tasks';
 import { AccountingReports } from './accounting.reports';
+import { BankRecController } from './bank-rec.controller';
+import { BankRecReports } from './bank-rec.reports';
+import { BankRecService } from './bank-rec.service';
+import { BANK_REC_ENTITIES } from './entities/bank-rec.entity';
 import { Module } from '@nestjs/common';
 import { CoreModule } from '../../core/core.module';
 import { AssetBudgetService } from './asset-budget.service';
@@ -31,9 +35,9 @@ import { StatementsService } from './statements/statements.service';
  * الربط مع المستفيدين والموارد المالية والمشاريع يأتي لاحقًا عبر createSystemEntry وحقول مصدر السند.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([...ACCOUNTING_ENTITIES, ...ASSET_ENTITIES, ...FS_ENTITIES]), CoreModule],
-  controllers: [AccountingController, AssetsController, StatementsController],
-  providers: [AccCore, AccountsService, MastersService, EntriesService, SetupService, InventoryService, VouchersService, ReportsService, AccountingReports, AccountingTasks, AssetsService, AssetOpsService, AssetsReports, AssetMaintenanceService, AssetBudgetService, AssetImportService, ChartImportService, StatementsService],
-  exports: [AccCore, AccountsService, MastersService, EntriesService, SetupService, VouchersService, AssetsService, AssetOpsService, AssetMaintenanceService, AssetBudgetService, StatementsService],
+  imports: [TypeOrmModule.forFeature([...ACCOUNTING_ENTITIES, ...ASSET_ENTITIES, ...FS_ENTITIES, ...BANK_REC_ENTITIES]), CoreModule],
+  controllers: [AccountingController, AssetsController, StatementsController, BankRecController],
+  providers: [AccCore, AccountsService, MastersService, EntriesService, SetupService, InventoryService, VouchersService, ReportsService, AccountingReports, AccountingTasks, AssetsService, AssetOpsService, AssetsReports, AssetMaintenanceService, AssetBudgetService, AssetImportService, ChartImportService, StatementsService, BankRecService, BankRecReports],
+  exports: [AccCore, AccountsService, MastersService, EntriesService, SetupService, VouchersService, AssetsService, AssetOpsService, AssetMaintenanceService, AssetBudgetService, StatementsService, BankRecService],
 })
 export class AccountingModule {}

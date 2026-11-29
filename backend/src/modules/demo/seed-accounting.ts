@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { DataSource } from 'typeorm';
-import { today } from '../accounting/acc-core.service';
+import { addMonths, today } from '../accounting/acc-core.service';
+import { BankRecService } from '../accounting/bank-rec.service';
 import { AccountsService } from '../accounting/accounts.service';
 import { Account, AnalyticAccount } from '../accounting/entities/accounting.entity';
 import { EntriesService } from '../accounting/entries.service';
@@ -26,6 +28,7 @@ export class AccountingSeed {
     private readonly vouchers: VouchersService,
     private readonly entries: EntriesService,
     private readonly statements: StatementsService,
+    private readonly bankRecs: BankRecService,
   ) {}
 
   async run(team: DemoTeam) {
@@ -266,6 +269,73 @@ export class AccountingSeed {
       cashAccountId: box.id, counterAccountId: await code('4120300101'), noCompletionDoc: true,
     });
     await approve(noDoc.id);
+  }
+
+  /**
+   * التسويات البنكية لحساب الراجحي: تسويتان معتمدتان للشهرين السابقين، وتسوية الشهر الحالي مسودة.
+   * كشف البنك يُبنى من حركات الدفاتر نفسها ويُرفع بنموذج Excel عبر خدمة التسويات، مع ترك بنود معلقة واقعية:
+   * سند صرف لم يظهر في البنك (يُرحَّل ثم يُطابق في الشهر التالي)، ورسوم بنكية لم تُسجل (تُرحَّل كبند)،
+   * وخصم في كشف الشهر الحالي يخص سند صرف بانتظار إتمام الصرف. لا تُنشأ أي قيود.
+   */
+  async bankRecExamples(team: DemoTeam) {
+    const { admin } = team;
+    const org = admin.organizationId;
+    const [bank] = await this.db.query(`SELECT id, gl_account_id FROM acc_cash_accounts WHERE organization_id = $1 AND kind = 'bank' ORDER BY created_at LIMIT 1`, [org]);
+    if (!bank) return;
+    const now = today().slice(0, 7);
+    const months = [-2, -1, 0].map((k) => addMonths(`${now}-01`, k).slice(0, 7));
+    const end = (m: string) => { const d = addMonths(`${m}-01`, 1); return new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10); };
+    const sheet = async (rows: { date: string; description: string; reference: string | null; amount: number }[]) => {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('كشف البنك');
+      ws.addRow(['التاريخ', 'الوصف', 'المرجع', 'سحب (مدين)', 'إيداع (دائن)']);
+      for (const r of rows) ws.addRow([r.date, r.description, r.reference ?? '', r.amount < 0 ? -r.amount : '', r.amount > 0 ? r.amount : '']);
+      const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+      return { buffer, size: buffer.length, originalname: 'bank-statement.xlsx', mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as Express.Multer.File;
+    };
+    let opening: number | null = null;
+    let keepOut: string | null = null;
+    for (const [i, m] of months.entries()) {
+      let rec = await this.bankRecs.create(admin, i === 0
+        ? { cashAccountId: bank.id, month: m, statementOpening: 0 }
+        : { cashAccountId: bank.id });
+      if (i === 0) {
+        // الرصيد الافتتاحي للكشف = رصيد الدفاتر قبل البداية (لا بنود افتتاحية)
+        rec = await this.bankRecs.updateHeader(admin, rec.id, { statementOpening: rec.totals.bookOpening });
+        opening = rec.totals.bookOpening;
+      }
+      const book = rec.lines.filter((l) => l.side === 'book' && l.origin === 'ledger');
+      const carried = rec.lines.filter((l) => l.side === 'book' && l.origin === 'carried');
+      // سند صرف واحد من هذا الشهر لا يظهر في البنك (يُرحَّل)، والبنود المرحّلة من الشهر السابق تظهر الآن
+      const out = i < 2 ? [...book].reverse().find((l) => l.amount < 0) : undefined;
+      keepOut = out?.id ?? null;
+      const rows = [...carried, ...book.filter((l) => l.id !== keepOut)].map((l) => ({
+        date: l.lineDate < `${m}-01` ? `${m}-02` : l.lineDate, description: l.description.slice(0, 120), reference: l.reference, amount: l.amount,
+      }));
+      if (i === 0) rows.push({ date: end(m), description: 'رسوم خدمات بنكية شهرية', reference: null, amount: -35 });
+      if (i === 2) {
+        const [w] = await this.db.query(`SELECT amount, method_ref FROM acc_vouchers WHERE organization_id = $1 AND status = 'completing' AND cash_account_id = $2 LIMIT 1`, [org, bank.id]);
+        if (w) rows.push({ date: today(), description: 'تحويل صادر', reference: w.method_ref, amount: -Number(w.amount) });
+      }
+      if (!rows.length) rows.push({ date: `${m}-01`, description: 'عمولة كشف حساب', reference: null, amount: -5 });
+      await this.bankRecs.importStatement(admin, rec.id, await sheet(rows));
+      const cents = rows.reduce((s, r) => s + Math.round(r.amount * 100), 0);
+      const closing = Math.round((Number(i === 0 ? opening : rec.totals.statementOpening) * 100) + cents) / 100;
+      rec = await this.bankRecs.updateHeader(admin, rec.id, { statementClosing: closing });
+      rec = await this.bankRecs.refresh(admin, rec.id);
+      // ما لم تطابقه الآلية (مبالغ متكررة في نفس الفترة) يُطابق يدويًا بالمبلغ والوصف
+      for (const b of rec.lines.filter((x) => x.side === 'bank' && x.origin === 'statement' && !x.matchGroup)) {
+        const k = rec.lines.find((x) => x.side === 'book' && !x.matchGroup && x.amount === b.amount && x.description.slice(0, 120) === b.description);
+        if (k) rec = await this.bankRecs.match(admin, rec.id, [b.id, k.id]);
+      }
+      for (const l of rec.lines.filter((x) => !x.matchGroup && !x.category && x.side === 'bank' && !x.suggestion)) {
+        rec = await this.bankRecs.updateLine(admin, rec.id, l.id, { category: l.amount < 0 ? 'bank_charge' : 'unrecorded_credit' });
+      }
+      if (i < 2) {
+        await this.bankRecs.submit(admin, rec.id);
+        await this.bankRecs.approve(admin, rec.id, 'اعتماد تجريبي');
+      }
+    }
   }
 
   async closeMonths(team: DemoTeam) {
