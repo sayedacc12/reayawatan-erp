@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+# حد أعلى لذاكرة Node أثناء البناء (يكمّله الـ swap الذي ينشئه deploy/setup.sh)
+ENV NODE_OPTIONS=--max-old-space-size=3072
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine

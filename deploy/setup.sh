@@ -44,7 +44,28 @@ if [ "$NEW_INSTALL" = 1 ]; then
   DIRECTOR_PASSWORD_SHOWN="$DIRECTOR_PASSWORD"
   export DIRECTOR_PASSWORD DIRECTOR_PASSWORD_TEMPORARY=1
 fi
-DC up -d --build
+# ذاكرة احتياطية (swap): بناء الواجهة يحتاج ذاكرة أكبر من ذاكرة السيرفر الصغير،
+# وبدونها يفشل البناء برسالة "JavaScript heap out of memory". تُنشأ مرة واحدة وتبقى بعد إعادة التشغيل.
+SWAP_MB=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
+if [ "${SWAP_MB:-0}" -lt 3000 ] && [ ! -f /swapfile ]; then
+  FREE_MB=$(df -Pm / | awk 'NR==2 {print $4}')
+  if [ "${FREE_MB:-0}" -gt 8000 ]; then
+    echo "إنشاء ذاكرة احتياطية 4GB (/swapfile)..."
+    sudo fallocate -l 4G /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile >/dev/null
+    sudo swapon /swapfile
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+  else
+    echo "تنبيه: لا توجد مساحة كافية لإنشاء ذاكرة احتياطية، وقد يفشل البناء إن كانت ذاكرة السيرفر صغيرة."
+  fi
+elif [ -f /swapfile ] && ! swapon --show=NAME --noheadings | grep -q '^/swapfile$'; then
+  sudo swapon /swapfile 2>/dev/null || true
+fi
+# البناء واحدًا بعد الآخر بدل التوازي، حتى لا يتنافس الخادم والواجهة على الذاكرة نفسها
+DC build rw-backend
+DC build rw-frontend
+DC up -d
 
 say "4/5 انتظار جاهزية الخادم"
 for _ in $(seq 1 60); do
