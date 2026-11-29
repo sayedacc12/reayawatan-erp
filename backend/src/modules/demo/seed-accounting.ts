@@ -40,6 +40,8 @@ export class AccountingSeed {
       firstYearStart: `${year}-01-01`, firstYearEnd: `${year}-12-31`, taxNumber: '310123456700003',
     });
     const yearId = overview.years[0].id;
+    // مرحلة إتمام الصرف تُوقف أثناء بناء بيانات الأنظمة (لتكتمل سنداتها المعتمدة)، ثم تُفعَّل بأمثلتها في completionExamples
+    await this.masters.saveSettings(admin, { paymentCompletion: false });
 
     const chart = await this.db.getRepository(Account).find({ where: { organizationId: org }, order: { code: 'ASC' } });
     const acc = new Map(chart.map((a) => [a.code, a.id]));
@@ -221,6 +223,51 @@ export class AccountingSeed {
   }
 
   /** إغلاق الشهور السابقة بالتسلسل (حتى الشهر قبل الماضي). يُستدعى بعد الأنظمة التي ترحّل قيودًا في الشهور السابقة (الأصول الثابتة) */
+  /**
+   * مرحلة «إتمام الصرف» بعد اكتمال بيانات كل الأنظمة: تُفعَّل، ثم ثلاثة سندات صرف في الشهر الحالي:
+   * سند ينتظر إرفاق مستند البنك (يظهر مهمة في جرس المهام) ومعه مرفق اختياري، وسند أُتم صرفه بإشعار حوالة فرُحّل قيده،
+   * وسند نقدي حدد له المحاسب «لا يوجد مستند إتمام صرف» فرُحّل مباشرة بعد الاعتماد.
+   */
+  async completionExamples(team: DemoTeam) {
+    const { admin } = team;
+    const org = admin.organizationId;
+    await this.masters.saveSettings(admin, { paymentCompletion: true });
+    const code = async (c: string) => (await this.db.getRepository(Account).findOneOrFail({ where: { organizationId: org, code: c } })).id;
+    const cash: { id: string; kind: string; name: string }[] = await this.db.query(
+      'SELECT id, kind, name FROM acc_cash_accounts WHERE organization_id = $1 AND is_active ORDER BY created_at', [org]);
+    const bank = cash.find((c) => c.kind === 'bank')!;
+    const box = cash.find((c) => c.kind === 'cash') ?? bank;
+    const cc = (await this.db.getRepository(AnalyticAccount).findOneOrFail({ where: { organizationId: org, code: 'CC02' } })).id;
+    const date = today();
+    const base = { voucherDate: date, sourceType: 'manual' as const, analytic: [{ analyticId: cc, percent: 100 }] };
+    const pdf = (name: string, line: string) => demoPdf(name, line);
+    const approve = async (vid: string) => {
+      await this.vouchers.submit(admin, vid);
+      const v = await this.vouchers.get(admin, vid);
+      if (v.status === 'pending') await this.vouchers.decide(admin, vid, { decision: 'approve' });
+    };
+
+    const waiting = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'مؤسسة البركة للمواد الغذائية', amount: 4850, purpose: 'توريد سلال رمضانية للأسر المستفيدة', method: 'transfer',
+      methodRef: 'TRF-DEMO-2201', cashAccountId: bank.id, counterAccountId: await code('4210200401'),
+    });
+    await this.vouchers.attach(admin, waiting.id, pdf('عرض سعر السلال الرمضانية.pdf', 'Quotation - Ramadan food baskets (demo)'));
+    await approve(waiting.id);
+
+    const done = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'شركة الإعمار للخدمات', amount: 2300, purpose: 'صيانة مكيفات مقر الجمعية', method: 'transfer',
+      methodRef: 'TRF-DEMO-2202', cashAccountId: bank.id, counterAccountId: await code('4120300101'),
+    });
+    await approve(done.id);
+    await this.vouchers.complete(admin, done.id, pdf('إشعار حوالة بنكية.pdf', 'Bank transfer advice TRF-DEMO-2202 (demo)'), 'إشعار الحوالة من البنك برقم العملية TRF-DEMO-2202');
+
+    const noDoc = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'مكتبة الرواد', amount: 180, purpose: 'أدوات مكتبية نثرية', method: 'cash',
+      cashAccountId: box.id, counterAccountId: await code('4120300101'), noCompletionDoc: true,
+    });
+    await approve(noDoc.id);
+  }
+
   async closeMonths(team: DemoTeam) {
     const now = today();
     const year = Number(now.slice(0, 4));
@@ -234,4 +281,26 @@ export class AccountingSeed {
       boardDecision: null, notes: 'مشروع تجريبي يُرفع لمجلس المديرين مع الميزانية السنوية',
     });
   }
+}
+
+/** ملف PDF صغير صالح للعرض (مرفق تجريبي) بصيغة ملف multer كما يصل من المتصفح */
+function demoPdf(name: string, line: string): Express.Multer.File {
+  const text = line.replace(/[()\\]/g, '');
+  const stream = `BT /F1 14 Tf 60 760 Td (${text}) Tj ET`;
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(body.length); body += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = body.length;
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  const buffer = Buffer.from(body, 'latin1');
+  // multer يقرأ اسم الملف latin1، والتخزين يعيده إلى utf8
+  return { buffer, size: buffer.length, originalname: Buffer.from(name, 'utf8').toString('latin1'), mimetype: 'application/pdf' } as Express.Multer.File;
 }

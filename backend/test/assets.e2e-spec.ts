@@ -52,6 +52,8 @@ describe('Fixed assets', () => {
       name: 'جمعية النماء', slug: 'namaa', adminFullName: 'مدير النظام', adminEmail: 'admin@namaa.org', adminPassword: 'Admin12345',
     }).expect(201);
     admin = await login('admin@namaa.org', 'Admin12345', 'namaa');
+    // مرحلة «إتمام الصرف» تُختبر في accounting.e2e-spec؛ هنا يُرحَّل سند الصرف عند اعتماده النهائي كما في هذا السيناريو
+    await http.patch('/api/accounting/settings').set(as(admin)).send({ paymentCompletion: false }).expect(200);
 
     await http.post(`${A}/chart/install`).set(as(admin)).expect(201);
     ((await http.get(`${A}/accounts`).set(as(admin)).expect(200)).body.accounts as { id: string; code: string }[]).forEach((a) => (acc[a.code] = a.id));

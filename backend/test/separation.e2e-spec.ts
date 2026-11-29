@@ -54,6 +54,8 @@ describe('Clearance and end-of-service settlement', () => {
       name: 'جمعية الوفاء', slug: 'wafa', adminFullName: 'المدير التنفيذي', adminEmail: 'ceo@wafa.org', adminPassword: 'Admin12345',
     }).expect(201);
     tk.admin = await login('ceo@wafa.org', 'Admin12345', 'wafa');
+    // مرحلة «إتمام الصرف» تُختبر في accounting.e2e-spec؛ هنا يُرحَّل سند الصرف عند اعتماده النهائي كما في هذا السيناريو
+    await http.patch('/api/accounting/settings').set(as(tk.admin)).send({ paymentCompletion: false }).expect(200);
     ids.adminUser = (await http.get('/api/auth/me').set(as(tk.admin)).expect(200)).body.user.id;
 
     // النظام المالي

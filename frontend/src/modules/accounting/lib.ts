@@ -56,6 +56,7 @@ export const ENTRY_STATUS: Record<string, { label: string; color: string }> = {
 };
 export const VOUCHER_STATUS: Record<string, { label: string; color: string }> = {
   draft: { label: 'مسودة', color: '#64748b' }, pending: { label: 'قيد الاعتماد', color: '#6366f1' }, returned: { label: 'معاد للتعديل', color: '#f59e0b' },
+  completing: { label: 'بانتظار إتمام الصرف', color: '#0ea5e9' },
   approved: { label: 'معتمد ومرحّل', color: '#10b981' }, rejected: { label: 'مرفوض', color: '#ef4444' }, cancelled: { label: 'ملغي', color: '#b91c1c' },
 };
 export const METHODS = [

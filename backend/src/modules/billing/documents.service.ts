@@ -26,7 +26,7 @@ export const canReadBilling = (a: OrgUser) => READ.some((x) => can(a, x)) || can
 export const isBillingStaff = (a: OrgUser) => READ.some((x) => can(a, x));
 /** إخفاء رقم الهوية أو السجل عن غير موظفي الفوترة: تظهر آخر 4 خانات فقط */
 export const maskId = (v: string | null | undefined) => (v ? `${'•'.repeat(Math.max(0, v.length - 4))}${v.slice(-4)}` : v ?? null);
-const PENDING_VOUCHER = ['draft', 'pending', 'returned'];
+export const PENDING_VOUCHER = ['draft', 'pending', 'returned', 'completing'];
 
 /** المتبقي للتحصيل على الفاتورة: الإجمالي + الإشعارات المدينة − الإشعارات الدائنة − المحصّل */
 export const outstandingOf = (d: Pick<BlDocument, 'kind' | 'total' | 'debitedAmount' | 'creditedAmount' | 'paidAmount'>) =>
@@ -478,7 +478,7 @@ export class DocumentsService implements OnModuleInit {
               d.taxable::float AS taxable, d.vat::float AS vat, d.total::float AS total, d.paid_amount::float AS "paidAmount", d.credited_amount::float AS "creditedAmount",
               d.debited_amount::float AS "debitedAmount", d.icv, d.customer_id AS "customerId", COALESCE(d.buyer->>'name', c.name) AS "customerName",
               r.doc_no AS "refNo", r.kind AS "refKind", d.ref_id AS "refId",
-              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.organization_id = d.organization_id AND v.source_type = 'billing' AND v.source_ref = d.id::text AND v.status IN ('draft', 'pending', 'returned')) AS "pendingCollect"
+              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.organization_id = d.organization_id AND v.source_type = 'billing' AND v.source_ref = d.id::text AND v.status IN ('draft', 'pending', 'returned', 'completing')) AS "pendingCollect"
          FROM bl_documents d LEFT JOIN bl_customers c ON c.id = d.customer_id AND c.organization_id = d.organization_id LEFT JOIN bl_documents r ON r.id = d.ref_id AND r.organization_id = d.organization_id
         WHERE d.organization_id = $1 AND ($2::text IS NULL OR d.status = $2) AND ($3::text IS NULL OR d.kind = $3) AND ($4::text IS NULL OR d.doc_type = $4)
           AND ($5::uuid IS NULL OR d.customer_id = $5::uuid) AND ($6::text[] IS NULL OR d.status = ANY($6))

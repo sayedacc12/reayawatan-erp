@@ -176,12 +176,108 @@ describe('Accounting', () => {
     };
     const missing = await http.post(`${A}/vouchers/payment`).set(as(admin)).send(body).expect(400);
     expect(missing.body.message).toContain('تحليلي');
-    const p = await http.post(`${A}/vouchers/payment`).set(as(admin)).send({ ...body, analytic: [{ analyticId: ids.cc, percent: 100 }] }).expect(201);
+    // «لا يوجد مستند إتمام صرف»: يُرحَّل القيد مباشرة بعد الاعتماد النهائي دون مرحلة إتمام الصرف
+    const p = await http.post(`${A}/vouchers/payment`).set(as(admin)).send({ ...body, analytic: [{ analyticId: ids.cc, percent: 100 }], noCompletionDoc: true }).expect(201);
+    expect(p.body).toMatchObject({ noCompletionDoc: true, completionStage: false });
     const posted = await http.post(`${A}/voucher/${p.body.id}/submit`).set(as(admin)).expect(201);
-    expect(posted.body).toMatchObject({ status: 'approved', serial: 1 });
+    expect(posted.body).toMatchObject({ status: 'approved', serial: 1, noCompletionDoc: true });
+    expect(posted.body.entries).toHaveLength(1);
     const c = await http.post(`${A}/voucher/${p.body.id}/request`).set(as(admin)).send({ kind: 'cancel', reason: 'صرف مكرر' }).expect(201);
     expect(c.body.status).toBe('cancelled');
     expect(c.body.entries[0].cancelReason).toContain('إلغاء سند');
+  });
+
+  it('keeps an approved payment out of the ledger until a bank proof is attached at «إتمام الصرف»', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const body = {
+      voucherDate: '2026-05-03', partyName: 'مؤسسة الأمل', amount: 640, purpose: 'سلال رمضانية', method: 'transfer', methodRef: 'TR-77',
+      cashAccountId: ids.cash, counterAccountId: ids.expense, analytic: [{ analyticId: ids.cc, percent: 100 }],
+    };
+    const v = (await http.post(`${A}/vouchers/payment`).set(as(admin)).send(body).expect(201)).body;
+    expect(v).toMatchObject({ status: 'draft', noCompletionDoc: false, completionStage: true });
+    // مرفقات اختيارية أثناء إنشاء السند، تُحذف وهو مسودة فقط
+    await http.post(`${A}/voucher/${v.id}/files`).set(as(checker)).attach('file', pdf, 'invoice.pdf').expect(403);
+    await http.post(`${A}/voucher/${v.id}/files`).set(as(admin)).attach('file', Buffer.from('not a pdf'), 'x.exe').expect(400);
+    const att = (await http.post(`${A}/voucher/${v.id}/files`).set(as(admin)).attach('file', pdf, 'فاتورة.pdf').expect(201)).body;
+    expect(att.files).toHaveLength(1);
+    expect(att.files[0]).toMatchObject({ kind: 'attachment', name: 'فاتورة.pdf' });
+    const extra = (await http.post(`${A}/voucher/${v.id}/files`).set(as(admin)).attach('file', png, 'صورة.png').expect(201)).body;
+    await http.delete(`${A}/voucher/${v.id}/files/${extra.files[1].id}`).set(as(admin)).expect(200);
+
+    // الاعتماد النهائي لا يُرحِّل القيد: السند ينتظر إتمام الصرف ويظهر مهمة للمحاسب
+    const waiting = (await http.post(`${A}/voucher/${v.id}/submit`).set(as(admin)).expect(201)).body;
+    expect(waiting).toMatchObject({ status: 'completing', statusLabel: 'بانتظار إتمام الصرف', entryId: null });
+    expect(waiting.entries).toHaveLength(0);
+    expect(waiting.can).toMatchObject({ complete: true, edit: false, removeFile: false, setNoCompletion: false });
+    await http.delete(`${A}/voucher/${v.id}/files/${att.files[0].id}`).set(as(admin)).expect(409);
+    await http.post(`${A}/voucher/${v.id}/no-completion`).set(as(admin)).send({ value: true }).expect(409);
+    const led = (await http.get(`${A}/reports/ledger/${ids.bankGl}?from=2026-01-01&to=2026-12-31`).set(as(admin)).expect(200)).body;
+    expect(JSON.stringify(led)).not.toContain('سلال رمضانية');
+    const bell = JSON.stringify((await http.get('/api/tasks').set(as(admin)).expect(200)).body);
+    expect(bell).toContain('إتمام الصرف');
+    expect(bell).toContain(`لسند الصرف رقم ${v.serial}`);
+    const list = (await http.get(`${A}/vouchers/payment?status=completing`).set(as(admin)).expect(200)).body;
+    expect(list.items.map((x: { id: string }) => x.id)).toEqual([v.id]);
+    expect(list.items[0].awaitingMe).toBe(true);
+
+    // الإتمام: لصاحب صلاحية سندات الصرف، وبمستند فعلي فقط
+    await http.post(`${A}/voucher/${v.id}/complete`).set(as(checker)).attach('file', pdf, 'bank.pdf').expect(403);
+    await http.post(`${A}/voucher/${v.id}/complete`).set(as(admin)).field('note', 'بدون ملف').expect(400);
+    await http.post(`${A}/voucher/${v.id}/complete`).set(as(admin)).attach('file', Buffer.from('hello'), 'bank.txt').expect(400);
+    const done = (await http.post(`${A}/voucher/${v.id}/complete`).set(as(admin)).field('note', 'إشعار حوالة بنك الراجحي').attach('file', pdf, 'إشعار البنك.pdf').expect(201)).body;
+    expect(done).toMatchObject({ status: 'approved' });
+    expect(done.completedAt).toBeTruthy();
+    expect(done.entries).toHaveLength(1);
+    expect(done.files.map((f: { kind: string }) => f.kind)).toEqual(['attachment', 'completion']);
+    expect(done.files[1]).toMatchObject({ note: 'إشعار حوالة بنك الراجحي', name: 'إشعار البنك.pdf' });
+    expect(done.actions.map((a: { action: string }) => a.action)).toEqual(expect.arrayContaining(['attach', 'detach', 'final_wait', 'complete']));
+    await http.post(`${A}/voucher/${v.id}/complete`).set(as(admin)).attach('file', pdf, 'again.pdf').expect(409);
+    await http.post(`${A}/voucher/${v.id}/files`).set(as(admin)).attach('file', pdf, 'late.pdf').expect(409);
+    const file = await http.get(`${A}/voucher/${v.id}/files/${done.files[1].id}`).set(as(checker)).expect(200);
+    expect(file.headers['content-disposition']).toContain('attachment');
+    expect(file.headers['content-type']).toContain('application/pdf');
+    const led2 = (await http.get(`${A}/reports/ledger/${ids.bankGl}?from=2026-01-01&to=2026-12-31`).set(as(admin)).expect(200)).body;
+    expect(JSON.stringify(led2)).toContain('سلال رمضانية');
+    expect(JSON.stringify((await http.get('/api/tasks').set(as(admin)).expect(200)).body)).not.toContain(`لسند الصرف رقم ${v.serial}`);
+
+    // مؤسسة أخرى لا ترى السند ولا مرفقاته
+    const platform = await login('admin', 'Platform123');
+    await http.post('/api/platform/organizations').set(as(platform)).send({
+      name: 'جمعية أخرى', slug: 'other-acc', adminFullName: 'مدير آخر', adminEmail: 'other-acc@test.org', adminPassword: 'Admin12345',
+    }).expect(201);
+    const other = await login('other-acc@test.org', 'Admin12345', 'other-acc');
+    await http.get(`${A}/voucher/${v.id}/files/${done.files[1].id}`).set(as(other)).expect(404);
+    await http.post(`${A}/voucher/${v.id}/files`).set(as(other)).attach('file', pdf, 'x.pdf').expect(404);
+    await http.post(`${A}/voucher/${v.id}/no-completion`).set(as(other)).send({ value: true }).expect(404);
+    await http.post(`${A}/voucher/${v.id}/complete`).set(as(other)).attach('file', pdf, 'x.pdf').expect(404);
+    await http.delete(`${A}/voucher/${v.id}/files/${att.files[0].id}`).set(as(other)).expect(404);
+
+    // سند ينتظر الإتمام يعيده المعتمد النهائي للمسودة بلا قيد يُعكس، والعلامة تُحدد قبل الاعتماد
+    const w = (await http.post(`${A}/vouchers/payment`).set(as(admin)).send({ ...body, purpose: 'سند للإرجاع' }).expect(201)).body;
+    await http.post(`${A}/voucher/${w.id}/submit`).set(as(admin)).expect(201);
+    const back = (await http.post(`${A}/voucher/${w.id}/request`).set(as(admin)).send({ kind: 'draft', reason: 'خطأ في الحساب البنكي' }).expect(201)).body;
+    expect(back).toMatchObject({ status: 'draft', entries: [] });
+    const flagged = (await http.post(`${A}/voucher/${w.id}/no-completion`).set(as(admin)).send({ value: true }).expect(201)).body;
+    expect(flagged).toMatchObject({ noCompletionDoc: true, completionStage: false });
+    const direct = (await http.post(`${A}/voucher/${w.id}/submit`).set(as(admin)).expect(201)).body;
+    expect(direct).toMatchObject({ status: 'approved' });
+    expect(direct.entries.filter((e: { status: string }) => e.status === 'posted')).toHaveLength(1);
+
+    // تُلغى السندات حتى لا تؤثر في أرصدة الاختبارات التالية
+    for (const id of [v.id, w.id]) await http.post(`${A}/voucher/${id}/request`).set(as(admin)).send({ kind: 'cancel', reason: 'سند اختبار' }).expect(201);
+  });
+
+  it('lets the settings switch off the completion stage for the association', async () => {
+    const s = (await http.patch(`${A}/settings`).set(as(admin)).send({ paymentCompletion: false }).expect(200)).body;
+    expect(s.paymentCompletion).toBe(false);
+    const v = (await http.post(`${A}/vouchers/payment`).set(as(admin)).send({
+      voucherDate: '2026-05-04', partyName: 'جهة', amount: 10, purpose: 'بدون مرحلة', method: 'transfer',
+      cashAccountId: ids.cash, counterAccountId: ids.expense, analytic: [{ analyticId: ids.cc, percent: 100 }],
+    }).expect(201)).body;
+    expect((await http.post(`${A}/voucher/${v.id}/submit`).set(as(admin)).expect(201)).body.status).toBe('approved');
+    await http.post(`${A}/voucher/${v.id}/request`).set(as(admin)).send({ kind: 'cancel', reason: 'سند اختبار' }).expect(201);
+    await http.patch(`${A}/settings`).set(as(admin)).send({ paymentCompletion: true }).expect(200);
   });
 
   it('produces a balanced trial balance and a ledger', async () => {

@@ -93,6 +93,10 @@ export class SettingsDto {
 
   @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(120, { each: true })
   warehouseTypes?: string[];
+
+  /** مرحلة إتمام الصرف لسندات الصرف (إرفاق مستند البنك قبل ترحيل القيد) */
+  @IsOptional() @IsBoolean()
+  paymentCompletion?: boolean;
 }
 
 export class DocumentTypeDto {
@@ -437,6 +441,10 @@ export class VoucherDto {
 
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => AnalyticShareDto)
   analytic?: AnalyticShareDto[];
+
+  /** سند الصرف: لا يوجد مستند إتمام صرف، فيُرحَّل القيد مباشرة بعد الاعتماد النهائي */
+  @IsOptional() @IsBoolean()
+  noCompletionDoc?: boolean;
 }
 
 export class VoucherDecisionDto {
@@ -445,6 +453,11 @@ export class VoucherDecisionDto {
 
   @Nullable() @trim() @IsString() @MaxLength(1000)
   note?: string | null;
+}
+
+export class NoCompletionDocDto {
+  @IsBoolean({ message: 'حدد هل يوجد مستند إتمام صرف' })
+  value!: boolean;
 }
 
 export class VoucherRequestDto {

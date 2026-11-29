@@ -205,7 +205,7 @@ export class SetupService {
         WHERE organization_id = $1 AND status = 'draft' AND document_date BETWEEN $2 AND $3 GROUP BY 1`, [org, y.startDate, y.endDate]);
     const open: { m: string; n: number }[] = await this.db.query(
       `SELECT to_char(voucher_date, 'YYYY-MM') AS m, COUNT(*)::int AS n FROM acc_vouchers
-        WHERE organization_id = $1 AND voucher_date BETWEEN $2 AND $3 AND (status IN ('draft', 'pending', 'returned') OR request_kind IS NOT NULL) GROUP BY 1`,
+        WHERE organization_id = $1 AND voucher_date BETWEEN $2 AND $3 AND (status IN ('draft', 'pending', 'returned', 'completing') OR request_kind IS NOT NULL) GROUP BY 1`,
       [org, y.startDate, y.endDate]);
     const posted: { m: string; n: number }[] = await this.db.query(
       `SELECT to_char(document_date, 'YYYY-MM') AS m, COUNT(*)::int AS n FROM acc_entries

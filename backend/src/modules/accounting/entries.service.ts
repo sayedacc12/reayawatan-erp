@@ -456,7 +456,7 @@ export class EntriesService {
          FROM acc_vouchers v JOIN acc_fiscal_years y ON y.id = v.fiscal_year_id
         WHERE v.organization_id = $1 AND v.voucher_date BETWEEN $2 AND $3 AND ($4::text IS NULL OR v.kind = $4)
           AND ($5::int IS NULL OR v.serial >= $5) AND ($6::int IS NULL OR v.serial <= $6)
-          AND (v.status IN ('draft', 'pending', 'returned') OR v.request_kind IS NOT NULL)
+          AND (v.status IN ('draft', 'pending', 'returned', 'completing') OR v.request_kind IS NOT NULL)
         ORDER BY v.voucher_date, v.serial`,
       [org, dto.dateFrom, dto.dateTo, dto.voucherType ?? null, dto.serialFrom ?? null, dto.serialTo ?? null]);
     return rows.map((v) => ({
@@ -476,7 +476,7 @@ export class EntriesService {
   async openVoucherCount(em: EntityManager, org: string, from: string, to: string) {
     const [r] = await em.query(
       `SELECT COUNT(*)::int AS n FROM acc_vouchers WHERE organization_id = $1 AND voucher_date BETWEEN $2 AND $3
-        AND (status IN ('draft', 'pending', 'returned') OR request_kind IS NOT NULL)`, [org, from, to]);
+        AND (status IN ('draft', 'pending', 'returned', 'completing') OR request_kind IS NOT NULL)`, [org, from, to]);
     return r.n as number;
   }
 }

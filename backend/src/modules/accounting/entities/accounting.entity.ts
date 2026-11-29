@@ -88,6 +88,13 @@ export class AccountingSettings {
   @Column({ name: 'asset_config', type: 'jsonb', default: () => `'{}'` })
   assetConfig!: AssetConfig;
 
+  /**
+   * مرحلة «إتمام الصرف»: سند الصرف المعتمد نهائيًا لا يتحول إلى قيد مرحّل إلا بعد إرفاق مستند يؤكد الصرف من البنك.
+   * يُستثنى منها السند الآجل، والسند المعلَّم بـ«لا يوجد مستند إتمام صرف».
+   */
+  @Column({ name: 'payment_completion', default: true })
+  paymentCompletion!: boolean;
+
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
 }
@@ -646,7 +653,8 @@ export class VoucherInventory {
 }
 
 export type VoucherKind = 'receipt' | 'payment';
-export type VoucherStatus = 'draft' | 'pending' | 'returned' | 'approved' | 'rejected' | 'cancelled';
+/** completing: اعتُمد سند الصرف نهائيًا وينتظر إرفاق مستند الصرف من البنك، ولا قيد له حتى يُرفق */
+export type VoucherStatus = 'draft' | 'pending' | 'returned' | 'completing' | 'approved' | 'rejected' | 'cancelled';
 export type VoucherMethod = 'cash' | 'transfer' | 'cheque' | 'card' | 'credit';
 export type VoucherSource = 'manual' | 'opportunity' | 'store' | 'payroll' | 'membership' | 'separation' | 'comms' | 'assets' | 'procurement' | 'billing';
 
@@ -800,11 +808,65 @@ export class Voucher {
   @Column({ name: 'approved_at', type: 'timestamptz', nullable: true })
   approvedAt!: Date | null;
 
+  /** علامة المحاسب: لا يوجد مستند إتمام صرف، فيُرحَّل القيد مباشرة بعد الاعتماد النهائي */
+  @Column({ name: 'no_completion_doc', default: false })
+  noCompletionDoc!: boolean;
+
+  /** وقت إتمام الصرف بإرفاق مستند البنك (وعنده يُرحَّل القيد) */
+  @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
+  completedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
+}
+
+/** مرفقات السند: مرفقات اختيارية مع السند، ومستند إتمام الصرف من البنك. الملف نفسه في UPLOAD_DIR */
+@Entity('acc_voucher_files')
+@Index('IDX_acc_voucher_files_voucher', ['organizationId', 'voucherId'])
+export class VoucherFile {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'voucher_id', type: 'uuid' })
+  voucherId!: string;
+
+  @ManyToOne(() => Voucher, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'voucher_id' })
+  voucher?: Voucher;
+
+  /** attachment: مرفق اختياري، completion: مستند إتمام الصرف */
+  @Column({ type: 'varchar', length: 12 })
+  kind!: 'attachment' | 'completion';
+
+  @Column({ name: 'file_key', length: 120 })
+  fileKey!: string;
+
+  @Column({ name: 'file_name', length: 200 })
+  fileName!: string;
+
+  @Column({ name: 'file_mime', length: 60 })
+  fileMime!: string;
+
+  @Column({ name: 'file_size', type: 'int', default: 0 })
+  fileSize!: number;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  note!: string | null;
+
+  @Column({ name: 'uploaded_by_id', type: 'uuid', nullable: true })
+  uploadedById!: string | null;
+
+  @Column({ name: 'uploaded_by_name', type: 'varchar', length: 200 })
+  uploadedByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
 }
 
 /** سجل إجراءات السند: إنشاء، إرسال، موافقة، رفض، إرجاع، إعادة للمسودة، إلغاء */
@@ -877,7 +939,7 @@ export class DocumentType {
 }
 
 export const ACCOUNTING_ENTITIES = [
-  DocumentType, VoucherStage, Voucher, VoucherAction,
+  DocumentType, VoucherStage, Voucher, VoucherAction, VoucherFile,
   AccountingSettings, FiscalYear, PeriodLock, VoucherSequence, Account, AnalyticAccount, PartnerCategory, Partner,
   CashAccount, Warehouse, JournalEntry, JournalLine, VoucherInventory,
 ];

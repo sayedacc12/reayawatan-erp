@@ -88,7 +88,7 @@ export class ReportsService {
       })),
       entries: Object.fromEntries(counts.map((c: { status: string; n: number }) => [c.status, c.n])),
       receipts: { approved: vcount('receipt', ['approved']), pending: vcount('receipt', ['draft', 'pending', 'returned']) },
-      payments: { approved: vcount('payment', ['approved']), pending: vcount('payment', ['draft', 'pending', 'returned']) },
+      payments: { approved: vcount('payment', ['approved']), pending: vcount('payment', ['draft', 'pending', 'returned', 'completing']) },
       recent: recent.map((e: { id: string; entry_no: number; voucher_type: VoucherType; voucher_serial: number; document_date: string; description: string; status: string; total: string }) => ({
         id: e.id, entryNo: e.entry_no, voucherLabel: labels[e.voucher_type] ?? e.voucher_type, voucherNo: voucherNo(e.voucher_type, e.voucher_serial, year.name),
         documentDate: e.document_date, description: e.description, status: e.status, total: num(e.total),

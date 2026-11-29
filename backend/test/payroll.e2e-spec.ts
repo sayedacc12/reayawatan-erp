@@ -172,6 +172,8 @@ describe('Payroll', () => {
       name: 'جمعية البر', slug: 'albir', adminFullName: 'مدير النظام', adminEmail: 'albir@test.org', adminPassword: 'Admin12345',
     }).expect(201);
     admin = await login('albir@test.org', 'Admin12345', 'albir');
+    // مرحلة «إتمام الصرف» تُختبر في accounting.e2e-spec؛ هنا يُرحَّل سند الصرف عند اعتماده النهائي كما في هذا السيناريو
+    await http.patch('/api/accounting/settings').set(as(admin)).send({ paymentCompletion: false }).expect(200);
     const role = await http.post('/api/roles').set(as(admin)).send({
       name: 'محاسب الرواتب', permissions: ['hr.dashboard.read', 'hr.salaries.read', 'hr.payroll.manage', 'hr.attendance.manage'],
     }).expect(201);

@@ -141,6 +141,8 @@ export class DemoService {
     await this.crmSeed.run(team);
     // الحوكمة أخيراً: تقرأ إشاراتها من كل الأنظمة السابقة
     await this.governance.run(team);
+    // مرحلة إتمام الصرف تُفعَّل بعد اكتمال بيانات الأنظمة، مع أمثلتها في سندات الصرف
+    await this.accounting.completionExamples(team);
     return { team, staff: [...accounts, auditor], portalUsers: [] as { fullName: string; nationalId: string }[], supplierPortal };
   }
 

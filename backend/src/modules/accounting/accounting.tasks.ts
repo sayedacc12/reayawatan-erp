@@ -14,6 +14,11 @@ export class AccountingTasks implements OnModuleInit {
   }
 
   async collect(u: OrgUser): Promise<PendingTask[]> {
+    const [decide, complete] = await Promise.all([this.decisions(u), this.completions(u)]);
+    return [...complete, ...decide];
+  }
+
+  private async decisions(u: OrgUser): Promise<PendingTask[]> {
     if (!u.isSuperadmin && !u.permissions.includes(P.approveVouchers)) return [];
     const rows: { id: string; kind: string; serial: number; party: string; amount: string; stage: string | null; role_id: string | null; at: Date }[] = await this.db.query(
       `SELECT v.id, v.kind, v.serial, v.party_name AS party, v.amount, s.name AS stage, s.role_id, v.updated_at AS at
@@ -26,6 +31,21 @@ export class AccountingTasks implements OnModuleInit {
       id: `voucher:${r.id}`, group: r.kind === 'receipt' ? 'سندات القبض' : 'سندات الصرف', link: `/accounting/vouchers/${r.id}`, at: r.at,
       title: `${r.kind === 'receipt' ? 'سند قبض' : 'سند صرف'} رقم ${r.serial}: ${r.party}`,
       subtitle: `${Number(r.amount).toLocaleString('en-US')} ريال${r.stage ? ` · مرحلة: ${r.stage}` : ''}`,
+    }));
+  }
+
+  /** سندات الصرف المعتمدة التي تنتظر إرفاق مستند الصرف من البنك: مهمة المحاسب (صاحب صلاحية سندات الصرف) */
+  private async completions(u: OrgUser): Promise<PendingTask[]> {
+    if (!u.isSuperadmin && !u.permissions.includes(P.payments)) return [];
+    const rows: { id: string; serial: number; party: string; amount: string; at: Date }[] = await this.db.query(
+      `SELECT v.id, v.serial, v.party_name AS party, v.amount, COALESCE(v.approved_at, v.updated_at) AS at
+         FROM acc_vouchers v WHERE v.organization_id = $1 AND v.kind = 'payment' AND v.status = 'completing'
+        ORDER BY v.approved_at`, [u.organizationId],
+    );
+    return rows.map((r) => ({
+      id: `voucher-complete:${r.id}`, group: 'إتمام الصرف', link: `/accounting/vouchers/${r.id}`, at: r.at,
+      title: `أرفق مستند الصرف من البنك لسند الصرف رقم ${r.serial}: ${r.party}`,
+      subtitle: `${Number(r.amount).toLocaleString('en-US')} ريال · لن يُرحَّل القيد حتى يُرفق المستند`,
     }));
   }
 }

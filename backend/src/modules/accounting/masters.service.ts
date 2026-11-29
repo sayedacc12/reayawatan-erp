@@ -85,7 +85,7 @@ export class MastersService {
     const s = await this.core.settings(actor.organizationId);
     const closing = s.closingAccountId ? await this.db.getRepository(Account).findOne({ where: { id: s.closingAccountId } }) : null;
     return {
-      analyticLevels: s.analyticLevels, warehouseTypes: s.warehouseTypes, chartInstalledAt: s.chartInstalledAt,
+      analyticLevels: s.analyticLevels, warehouseTypes: s.warehouseTypes, chartInstalledAt: s.chartInstalledAt, paymentCompletion: s.paymentCompletion,
       closingAccount: closing ? { id: closing.id, code: closing.code, name: closing.name } : null,
       categories: await this.listCategories(actor),
     };
@@ -110,6 +110,8 @@ export class MastersService {
       if (!types.length) throw new BadRequestException('أضف نوعًا واحدًا على الأقل للمستودعات');
       s.warehouseTypes = types;
     }
+    // إيقاف المرحلة لا يمس السندات التي تنتظر الإتمام الآن: تبقى حتى يُرفق مستندها أو تُعاد للمسودة
+    if (dto.paymentCompletion !== undefined) s.paymentCompletion = dto.paymentCompletion;
     await this.db.getRepository(AccountingSettings).save(s);
     return this.getSettings(actor);
   }

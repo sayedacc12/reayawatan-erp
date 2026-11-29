@@ -197,7 +197,7 @@ export class InvoicesService implements OnModuleInit {
   /** المتبقي للخصم على الفاتورة: الإجمالي ناقص المسدد والمخصوم والسندات قيد الاعتماد */
   private async creditableLeft(em: EntityManager, ref: PrInvoice) {
     const [{ pending }] = await em.query(
-      `SELECT COALESCE(SUM(amount), 0)::float AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'procurement' AND source_ref = $2 AND status IN ('draft', 'pending', 'returned')`,
+      `SELECT COALESCE(SUM(amount), 0)::float AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'procurement' AND source_ref = $2 AND status IN ('draft', 'pending', 'returned', 'completing')`,
       [ref.organizationId, ref.id]);
     return r2(ref.total - ref.paidAmount - ref.creditedAmount - pending);
   }
@@ -447,7 +447,7 @@ export class InvoicesService implements OnModuleInit {
               to_char(i.due_date, 'YYYY-MM-DD') AS "dueDate", i.total::float AS total, i.paid_amount::float AS "paidAmount", i.credited_amount::float AS "creditedAmount",
               i.via, (i.match->>'ok')::boolean AS "matchOk", jsonb_array_length(COALESCE(i.match->'issues', '[]'::jsonb))::int AS issues, i.override IS NOT NULL AS overridden,
               i.order_id AS "orderId", o.order_no AS "orderNo", s.id AS "supplierId", s.name AS "supplierName",
-              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.source_type = 'procurement' AND v.source_ref = i.id::text AND v.status IN ('draft', 'pending', 'returned')) AS "pendingPay"
+              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.source_type = 'procurement' AND v.source_ref = i.id::text AND v.status IN ('draft', 'pending', 'returned', 'completing')) AS "pendingPay"
          FROM pr_invoices i JOIN pr_orders o ON o.id = i.order_id JOIN pr_suppliers s ON s.id = i.supplier_id
         WHERE i.organization_id = $1 AND ($2::text IS NULL OR i.status = $2) AND ($3::text IS NULL OR i.kind = $3) AND ($4::uuid IS NULL OR i.supplier_id = $4::uuid)
           AND ($5::uuid IS NULL OR i.order_id = $5::uuid) AND ($6::text[] IS NULL OR i.status = ANY($6))
@@ -508,7 +508,7 @@ export class InvoicesService implements OnModuleInit {
       this.db.getRepository(PrInvoice).find({ where: { refInvoiceId: inv.id, organizationId: org } }),
       inv.refInvoiceId ? this.db.getRepository(PrInvoice).findOne({ where: { id: inv.refInvoiceId, organizationId: org } }) : null,
     ]);
-    const pending = r2(pays.filter((p) => ['draft', 'pending', 'returned'].includes(p.status)).reduce((t, p) => t + p.amount, 0));
+    const pending = r2(pays.filter((p) => ['draft', 'pending', 'returned', 'completing'].includes(p.status)).reduce((t, p) => t + p.amount, 0));
     const outstanding = inv.kind === 'invoice' ? r2(inv.total - inv.paidAmount - inv.creditedAmount) : 0;
     const live = inv.status === 'draft' || inv.status === 'returned' || inv.status === 'submitted';
     return {
@@ -756,7 +756,7 @@ export class InvoicesService implements OnModuleInit {
       const inv = await this.lockInvoice(em, org, id);
       if (inv.kind !== 'invoice' || !['posted', 'partial'].includes(inv.status)) throw new ConflictException('يُسدد المستحق المسجل في النظام المالي فقط');
       const [{ pending }] = await em.query(
-        `SELECT COALESCE(SUM(amount), 0)::float AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'procurement' AND source_ref = $2 AND status IN ('draft', 'pending', 'returned')`,
+        `SELECT COALESCE(SUM(amount), 0)::float AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'procurement' AND source_ref = $2 AND status IN ('draft', 'pending', 'returned', 'completing')`,
         [org, inv.id]);
       const left = r2(inv.total - inv.paidAmount - inv.creditedAmount - pending);
       if (dto.amount > left + 0.005) throw new BadRequestException(`المبلغ أكبر من المتبقي للسداد (${left}) بعد السندات قيد الاعتماد`);
