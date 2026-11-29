@@ -131,8 +131,9 @@ async function saveTax() {
         <h1>الافتتاحيات والسنوات المالية</h1>
         <p class="pm-sub">بيانات السنة المالية، ومدى أرقام السندات، وإغلاق الشهور والسنوات، وفتح السنة الجديدة بقيد افتتاحي آلي.</p>
       </div>
-      <div v-if="data?.nextYear && session.can(P.setup)" class="pm-actions">
-        <button class="btn ac-glow" :disabled="!data.nextYear.canOpen || busy" @click="openNext">فتح السنة المالية {{ data.nextYear.name }}</button>
+      <!-- السنة التالية لا تظهر ولا تُسجل إلا حين يحين وقت فتحها (آخر شهرين من السنة) -->
+      <div v-if="data?.nextYear?.canOpen && session.can(P.setup)" class="pm-actions">
+        <button class="btn ac-glow" :disabled="busy" @click="openNext">فتح السنة المالية {{ data.nextYear.name }}</button>
       </div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
@@ -188,11 +189,6 @@ async function saveTax() {
             <small>{{ y.startDate }} ← {{ y.endDate }}</small>
             <span class="pm-pill" :style="{ '--c': y.status === 'closed' ? '#64748b' : '#10b981' }">{{ y.status === 'closed' ? 'مغلقة' : y.isCurrent ? 'الحالية' : 'مفتوحة' }}</span>
           </button>
-          <div v-if="data.nextYear" class="ycard next">
-            <b>{{ data.nextYear.name }}</b>
-            <small>{{ data.nextYear.startDate }} ← {{ data.nextYear.endDate }}</small>
-            <span class="pm-muted">{{ data.nextYear.canOpen ? 'متاح فتحها الآن' : `تُفتح من ${data.nextYear.opensOn}` }}</span>
-          </div>
         </div>
 
         <template v-if="year">
@@ -276,5 +272,4 @@ async function saveTax() {
 .ycard:hover { transform: translateY(-2px); }
 .ycard.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft), 0 10px 26px rgba(15,118,110,.15); }
 .ycard.closed b { color: var(--muted); }
-.ycard.next { border-style: dashed; cursor: default; background: transparent; box-shadow: none; }
 </style>
