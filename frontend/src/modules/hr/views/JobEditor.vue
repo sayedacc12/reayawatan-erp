@@ -123,7 +123,9 @@ async function remove() {
             <label class="field"><span>المرتبة في سلم الرواتب</span><select v-model="form.gradeId" class="input"><option value="">—</option><option v-for="g in grades" :key="g.id" :value="g.id">{{ g.code }} {{ g.name }}</option></select></label>
             <label class="field"><span>تحميل مصروف الرواتب على</span><select v-model="form.expenseProfileId" class="input">
               <option value="">{{ profiles.find((p) => p.isDefault)?.name ?? 'الفئة الافتراضية' }} (الافتراضية)</option>
-              <option v-for="p in profiles.filter((x) => !x.isDefault)" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
+              <option v-for="p in profiles.filter((x) => !x.isDefault)" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+              <small v-if="profiles.length < 2" class="pm-muted">لا توجد إلا الفئة الافتراضية. لتحميل رواتب هذه الوظيفة على حساب آخر، مثل مصروفات البرامج والأنشطة،
+                <RouterLink v-if="session.can(P.settings)" to="/hr/settings?tab=profiles" class="pm-link">أضف فئة من الإعدادات ← حسابات المصروف للوظائف</RouterLink><template v-else>اطلب من مسؤول إعدادات الموارد البشرية إضافة فئة في «حسابات المصروف للوظائف»</template>، ثم اخترها هنا.</small></label>
             <label class="field"><span>عدد الشواغر المعتمدة</span><input v-model.number="form.headcount" type="number" min="0" class="input" /></label>
             <label class="field"><span>سنوات الخبرة</span><input v-model.number="form.experienceYears" type="number" min="0" class="input" /></label>
             <label class="field"><span>كود الجودة</span><input v-model="form.qualityCode" class="input hr-code" placeholder="يُولَّد تلقائيًا" /></label>
