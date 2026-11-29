@@ -721,6 +721,9 @@ export class ExpenseProfileDto {
   @IsArray() @ArrayMaxSize(60) @ValidateNested({ each: true }) @Type(() => ProfileAccountDto)
   accounts!: ProfileAccountDto[];
 
+  @Nullable() @IsUUID('4', { message: 'اختر الحساب التحليلي' })
+  analyticAccountId?: string | null;
+
   @IsOptional() @IsBoolean()
   isDefault?: boolean;
 }

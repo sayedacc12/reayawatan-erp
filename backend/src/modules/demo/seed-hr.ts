@@ -90,6 +90,8 @@ export class HrSeed {
     const fundraisingProfile = (await this.payroll.saveProfile(admin, {
       name: 'جمع الأموال', description: 'موظفو تنمية الموارد',
       accounts: profileAccounts({ basic: frAcc, housing: frAcc, transport: frAcc, phone: frAcc, gosi: frAcc }),
+      // الحساب التحليلي لنوع المصروف: رواتب جمع الأموال تُحمَّل على مركز تكلفة جمع الأموال أيًا كانت وحدة الموظف
+      analyticAccountId: ccId('CC04'),
     })).find((x) => x.name === 'جمع الأموال')!.id;
     const contractorAcc = await this.contractorAccounts(admin);
     await this.payroll.saveConfig(admin, {

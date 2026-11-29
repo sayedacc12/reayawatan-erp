@@ -746,6 +746,9 @@ export class HrAllowanceType {
  * فئة تحميل المصروف: مجموعة حسابات مصروف لبنود الراتب (والمفتاح gosi لحصة الشركة في التأمينات).
  * تُختار في الوصف الوظيفي، فموظفو الإدارة يُحمَّلون على المصاريف الإدارية وموظفو الأنشطة على مصاريف البرامج.
  */
+export interface ExpenseProfileSnapshot { name: string; accounts: Record<string, string>; analyticAccountId: string | null; isDefault: boolean }
+export interface ExpenseProfileChange { at: string; actorId: string; actorName: string; action: 'create' | 'update'; before: ExpenseProfileSnapshot | null; after: ExpenseProfileSnapshot }
+
 @Entity('hr_expense_profiles')
 @Index('UQ_hr_expense_profiles_name', ['organizationId', 'name'], { unique: true })
 export class HrExpenseProfile {
@@ -764,6 +767,14 @@ export class HrExpenseProfile {
   /** رمز البند ← حساب المصروف */
   @Column({ type: 'jsonb', default: () => `'{}'` })
   accounts!: Record<string, string>;
+
+  /** الحساب التحليلي لنوع المصروف من النظام المالي؛ إن لم يُحدد يُستخدم الحساب التحليلي للوحدة */
+  @Column({ name: 'analytic_account_id', type: 'uuid', nullable: true })
+  analyticAccountId!: string | null;
+
+  /** سجل التعديلات: من عدّل ومتى، والحسابات قبل التعديل وبعده */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: ExpenseProfileChange[];
 
   /** الفئة الافتراضية للوظائف التي لم تُحدد لها فئة */
   @Column({ name: 'is_default', default: false })
