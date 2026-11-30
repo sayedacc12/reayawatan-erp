@@ -24,8 +24,8 @@ const ACTION_AR: Record<string, string> = {
   create: 'إصدار الكشف', recalc: 'إعادة الاحتساب', line: 'تعديل سطر', submit: 'رفع للاعتماد', approve: 'موافقة', final: 'اعتماد نهائي وإصدار القيد',
   return: 'إرجاع للتعديل', reopen: 'إلغاء الاعتماد وعكس القيد', cancel: 'إلغاء الكشف', vouchers: 'إنشاء سندات الصرف',
 };
-export const PAY_BASIS_AR: Record<PayBasis, string> = { monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة' };
-const UNIT_AR: Record<PayBasis, string> = { monthly: 'شهر', daily: 'يوم', hourly: 'ساعة', task: 'مهمة' };
+export const PAY_BASIS_AR: Record<PayBasis, string> = { monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة', volunteer: 'متطوع بلا أجر' };
+const UNIT_AR: Record<PayBasis, string> = { monthly: 'شهر', daily: 'يوم', hourly: 'ساعة', task: 'مهمة', volunteer: '—' };
 export type RunKind = 'staff' | 'contractors';
 const KIND_AR: Record<RunKind, string> = { staff: 'كشف رواتب الموظفين', contractors: 'كشف المتعاونين' };
 const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -415,6 +415,8 @@ export class PayrollService {
     const employees = await this.db.getRepository(HrEmployee).createQueryBuilder('e').where('e.organization_id = :org', { org })
       .andWhere('e.hire_date <= :end', { end }).andWhere('(e.termination_date IS NULL OR e.termination_date >= :start)', { start })
       .andWhere(`e.employment_kind = 'contractor'`)
+      // المتطوع بلا أجر لا يُصرف له شيء فلا يدخل الكشف
+      .andWhere(`e.pay_basis IS DISTINCT FROM 'volunteer'`)
       .orderBy('e.employee_no').getMany();
     const skip = await this.inOtherRun(org, month, 'contractors');
     const skipped = employees.filter((e) => skip.has(e.id));

@@ -137,7 +137,7 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
               <span v-for="r in e.roles" :key="r.kind + r.name" class="pm-tag" :title="r.note ?? ''">{{ r.kind === 'assignment' ? 'تكليف: ' : '' }}{{ r.name }}<template v-if="r.kind === 'assignment'"> ({{ r.endDate ? `حتى ${r.endDate}` : 'مفتوح' }})</template></span>
             </dd></div>
             <div><dt>المدير المباشر</dt><dd>{{ e.managerName ?? '—' }}</dd></div>
-            <div v-if="e.employmentKind === 'contractor'"><dt>أتعاب التعاون</dt><dd>{{ ({ monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة' } as Record<string, string>)[e.payBasis] }}<template v-if="e.payRate !== null"> · {{ sar(e.payRate) }}</template></dd></div>
+            <div v-if="e.employmentKind === 'contractor'"><dt>أتعاب التعاون</dt><dd>{{ ({ monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة', volunteer: 'متطوع بلا أجر' } as Record<string, string>)[e.payBasis] }}<template v-if="e.payRate !== null"> · {{ sar(e.payRate) }}</template></dd></div>
             <div v-else><dt>رقم التأمينات</dt><dd class="hr-code">{{ e.gosiNumber ?? '—' }}</dd></div>
             <div><dt>رقم البصمة</dt><dd><span class="hr-code">{{ e.attendanceCode || e.employeeNo }}</span><span v-if="e.attendanceExempt" class="pm-tag">معفى من البصمة</span><span v-else-if="e.mobileAttendance" class="pm-tag">يسجل من الجوال</span></dd></div>
             <div><dt>انتهاء {{ e.isSaudi ? 'الهوية' : 'الإقامة' }}</dt><dd>{{ fmtDate(e.idExpiry) }}<span class="hr-hijri">{{ hijri(e.idExpiry) }}</span></dd></div>

@@ -44,12 +44,12 @@ export interface SheetCol { key: string; label: string; width?: number; required
 export interface SheetRow { row: number; v: Record<string, string>; extra: Record<string, string> }
 
 /**
- * صفوف ورقة بأعمدة معروفة. الأعمدة الإلزامية يجب أن توجد عناوينها في السطر الأول.
+ * صفوف ورقة بأعمدة معروفة. الأعمدة الإلزامية يجب أن توجد عناوينها في سطر العناوين (الأول افتراضيًا).
  * الأعمدة غير المعروفة تُعاد في extra بعنوانها (مثل «مستهدف 2027»)، والصفوف الفارغة تُتجاهل.
  */
-export function readSheet(ws: ExcelJS.Worksheet, cols: SheetCol[], maxRows: number, sheetName: string): SheetRow[] {
-  if (ws.actualColumnCount > MAX_COLS || ws.getRow(1).cellCount > MAX_COLS) throw new BadRequestException(`ورقة «${sheetName}» فيها أعمدة أكثر من ${MAX_COLS}. نزّل النموذج من النظام واستخدم عناوينه`);
-  const header = (ws.getRow(1).values as ExcelJS.CellValue[]).map(cellText);
+export function readSheet(ws: ExcelJS.Worksheet, cols: SheetCol[], maxRows: number, sheetName: string, headerRow = 1): SheetRow[] {
+  if (ws.actualColumnCount > MAX_COLS || ws.getRow(headerRow).cellCount > MAX_COLS) throw new BadRequestException(`ورقة «${sheetName}» فيها أعمدة أكثر من ${MAX_COLS}. نزّل النموذج من النظام واستخدم عناوينه`);
+  const header = (ws.getRow(headerRow).values as ExcelJS.CellValue[]).map(cellText);
   const at = new Map<string, number>();
   header.forEach((h, i) => { if (h) at.set(h.replace(/\s*\*\s*$/, ''), i); });
   const missing = cols.filter((c) => c.required && !at.has(c.label)).map((c) => c.label);
@@ -59,7 +59,7 @@ export function readSheet(ws: ExcelJS.Worksheet, cols: SheetCol[], maxRows: numb
   // eachRow يمر على الصفوف الموجودة فعلًا فقط، فلا يُنشئ صفوفًا فارغة لملف فيه خلية بعيدة في آخر الورقة
   let seen = 0;
   ws.eachRow({ includeEmpty: false }, (row, r) => {
-    if (r < 2) return;
+    if (r <= headerRow) return;
     if (++seen > maxRows * 4) throw new BadRequestException(`ورقة «${sheetName}» تتجاوز ${maxRows} صف`);
     if (row.cellCount > MAX_COLS) throw new BadRequestException(`ورقة «${sheetName}» فيها أعمدة أكثر من ${MAX_COLS}`);
     const vals = (row.values as ExcelJS.CellValue[]).map(cellText);

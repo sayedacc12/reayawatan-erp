@@ -15,6 +15,7 @@ import { SeparationController } from './separation.controller';
 import { SeparationService } from './separation.service';
 import { SelfServiceService } from './self-service.service';
 import { AttendanceService } from './attendance.service';
+import { EmployeeImportService } from './employee-import.service';
 import { DevelopmentController } from './development.controller';
 import { DevelopmentService } from './development.service';
 import { HR_ENTITIES } from './entities/hr.entity';
@@ -33,7 +34,7 @@ import { PerformanceService } from './performance.service';
 @Module({
   imports: [TypeOrmModule.forFeature(HR_ENTITIES), AccountingModule, CoreModule],
   controllers: [HrController, PayrollController, IclockController, DevelopmentController, SelfServiceController, SeparationController, ContractsController, DocumentsController],
-  providers: [HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, HrReports, RequestsService, SelfServiceService, HrTasks, SeparationService, TeamFilesService, ContractsService, DocumentsService],
+  providers: [HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, HrReports, RequestsService, SelfServiceService, HrTasks, SeparationService, TeamFilesService, ContractsService, DocumentsService, EmployeeImportService],
   exports: [ContractsService, DocumentsService, HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, RequestsService, SelfServiceService, SeparationService],
 })
 export class HrModule {}

@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
+import ExcelImportDialog, { type ImportReport } from '../../../components/ExcelImportDialog.vue';
 import EmployeeForm from '../components/EmployeeForm.vue';
 import { P, STATUS_COLOR, fmtDate, sar, type EmpRow } from '../lib';
 import '../../../shared/module.css';
@@ -17,6 +18,9 @@ const status = ref('active');
 const search = ref('');
 const error = ref('');
 const show = ref(route.query.new === '1');
+const importing = ref(false);
+type ImpEmp = { row: number; fullName: string; jobTitle: string; kind: string; status: 'new' | 'exists'; linkedUser: { fullName: string; email: string } | null };
+const impRows = (r: ImportReport) => (r.employees as ImpEmp[] | undefined) ?? [];
 async function load() {
   try {
     rows.value = await api<EmpRow[]>(`/hr/employees?status=${status.value}`);
@@ -36,7 +40,7 @@ const total = computed(() => shown.value.reduce((s, r) => s + (r.gross ?? 0), 0)
   <div>
     <section class="pm-hero hr-hero">
       <div><p class="pm-kicker">شؤون الموظفين</p><h1>الموظفون</h1><p class="pm-sub">ملف كل موظف وعقده وراتبه وأرصدة إجازاته ومكافأة نهاية خدمته.</p></div>
-      <div class="pm-actions"><button v-if="session.can(P.employees)" class="btn hr-glow" @click="show = true">موظف جديد</button></div>
+      <div class="pm-actions"><button v-if="session.can(P.employees) && session.can(P.salaries)" class="btn" @click="importing = true">استيراد من Excel</button><button v-if="session.can(P.employees)" class="btn hr-glow" @click="show = true">موظف جديد</button></div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
     <section class="card pm-panel">
@@ -67,6 +71,24 @@ const total = computed(() => shown.value.reduce((s, r) => s + (r.gross ?? 0), 0)
         </table>
       </div>
     </section>
+    <ExcelImportDialog v-if="importing" title="استيراد الموظفين من Excel"
+      intro="موظف في كل صف: بياناته الشخصية ووظيفته وعقده وراتبه. يُفحص الملف أولًا ولا يُحفظ شيء حتى توافق، والحفظ كله أو لا شيء. صاحب رقم الهوية المسجل مسبقًا لا يتكرر ولا تتغير بياناته، ومن له حساب دخول بالبريد نفسه يظهر الحساب أمامه ليُربط به عند الحفظ، إلا حساب مدير النظام فيُربط من ملف الموظف."
+      template-url="/hr/employees/import/template" template-name="نموذج بيانات الموظفين.xlsx" upload-url="/hr/employees/import"
+      @close="importing = false" @done="load">
+      <template #summary="{ report }">
+        <div v-if="impRows(report).length" class="table-wrap">
+          <table class="table">
+            <thead><tr><th>الصف</th><th>الموظف</th><th>الوظيفة</th><th>نوع العلاقة</th><th>الحالة</th></tr></thead>
+            <tbody>
+              <tr v-for="r in impRows(report)" :key="r.row">
+                <td class="hr-num">{{ r.row }}</td><td><b>{{ r.fullName }}</b><span v-if="r.linkedUser" class="pm-muted">يُربط بحساب الدخول: {{ r.linkedUser.fullName }} ({{ r.linkedUser.email }})</span></td>
+                <td>{{ r.jobTitle }}</td><td>{{ r.kind }}</td><td>{{ r.status === 'new' ? 'جديد' : 'مسجل مسبقًا' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+    </ExcelImportDialog>
     <EmployeeForm v-if="show" @close="show = false" @saved="(id) => router.push(`/hr/employees/${id}`)" />
   </div>
 </template>

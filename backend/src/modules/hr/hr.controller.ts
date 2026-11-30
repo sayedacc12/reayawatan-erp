@@ -1,10 +1,16 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
+import type { Response } from 'express';
+import { memoryStorage } from 'multer';
+import { IMPORT_FILE_BYTES } from '../../core/files/xlsx-sheets';
 import { CurrentOrgUser, OrgUser, RequireAnyPermission, RequirePermissions } from '../../core/auth/decorators';
 import {
   CardActionDto, CardCreateDto, CardUpdateDto, CompetencyDto, DecisionDto, EmployeeDto, EosCalcDto, GradeDto, JobDto, LeaveDto, PlanDto, PolicyDto,
   SettingsDto, TerminateDto, UnitDto,
 } from './hr.dto';
 import { DocumentsService } from './documents.service';
+import { EmployeeImportService } from './employee-import.service';
 import { HrCore, today } from './hr-core.service';
 import { HR_PERMISSIONS as P } from './hr.manifest';
 import { OrgService } from './org.service';
@@ -26,6 +32,7 @@ export class HrController {
     private readonly org: OrgService,
     private readonly people: PeopleService,
     private readonly perf: PerformanceService,
+    private readonly importer: EmployeeImportService,
     private readonly docs: DocumentsService,
   ) {}
 
@@ -255,6 +262,26 @@ export class HrController {
   @RequirePermissions(P.employees)
   createEmployee(@CurrentOrgUser() actor: OrgUser, @Body() dto: EmployeeDto) {
     return this.people.create(actor, dto);
+  }
+
+  /** نموذج استيراد الموظفين من Excel بقوائم وظائف الجمعية وجنسياتها */
+  @Get('employees/import/template')
+  @RequirePermissions(P.employees, P.salaries)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async importTemplate(@CurrentOrgUser() actor: OrgUser, @Res() res: Response) {
+    const buf = await this.importer.template(actor);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="employees-import.xlsx"; filename*=UTF-8''${encodeURIComponent('نموذج بيانات الموظفين.xlsx')}`);
+    res.send(buf);
+  }
+
+  /** mode=check يفحص دون حفظ، وmode=apply يضيف الموظفين كلهم أو لا أحد */
+  @Post('employees/import')
+  @RequirePermissions(P.employees, P.salaries)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: IMPORT_FILE_BYTES, files: 1, fields: 2, fieldSize: 64, parts: 3 } }))
+  importEmployees(@CurrentOrgUser() actor: OrgUser, @UploadedFile() file: Express.Multer.File, @Body('mode') mode?: string) {
+    return this.importer.import(actor, file, mode ?? 'check');
   }
 
   @Patch('employees/:id')

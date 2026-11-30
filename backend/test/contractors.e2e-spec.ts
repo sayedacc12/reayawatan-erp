@@ -116,6 +116,11 @@ describe('Contractors payroll', () => {
     ids.monthly = (await http.post(`${H}/employees`).set(as(tk.clerk)).send(base('ماجد علي الزهراني', '1000000003', {
       employmentKind: 'contractor', payBasis: 'monthly', payRate: 6000, attendanceCode: '202',
     })).expect(201)).body.id;
+    // المتطوع بلا أجر: لا قيمة أجر، ولا يدخل كشف المتعاونين
+    ids.volunteer = (await http.post(`${H}/employees`).set(as(tk.clerk)).send(base('عبدالرحمن سعد الغامدي', '1000000005', {
+      employmentKind: 'contractor', payBasis: 'volunteer', payRate: 500, attendanceExempt: true,
+    })).expect(201)).body.id;
+    expect((await http.get(`${H}/employees/${ids.volunteer}`).set(as(tk.clerk)).expect(200)).body).toMatchObject({ employmentKind: 'contractor', payBasis: 'volunteer', payRate: null, basicSalary: 0 });
     ids.staff = (await http.post(`${H}/employees`).set(as(tk.clerk)).send(base('سارة أحمد العتيبي', '1000000004', { attendanceExempt: true, payBasis: 'daily', payRate: 99 })).expect(201)).body.id;
 
     const c = (await http.get(`${H}/employees/${ids.daily}`).set(as(tk.clerk)).expect(200)).body;
@@ -150,6 +155,7 @@ describe('Contractors payroll', () => {
     ids.run = run.id;
     expect(run.kind).toBe('contractors');
     await http.post(`${H}/payroll-runs`).set(as(tk.clerk)).send({ month, kind: 'contractors' }).expect(409);
+    // المتطوع بلا أجر لا يدخل الكشف
     expect(run.lines.map((l: Line) => l.employeeId).sort()).toEqual([ids.daily, ids.hourly, ids.monthly].sort());
     expect(run.lines.every((l: Line) => l.gosiEmployee === 0 && l.gosiEmployer === 0)).toBe(true);
 

@@ -26,7 +26,7 @@ const form = reactive({
   birthDate: e?.birthDate ?? '', phone: e?.phone ?? '', email: e?.email ?? '', jobId: e?.jobId ?? '', unitId: e?.unitId ?? '', managerId: e?.managerId ?? '',
   step: e?.step ?? 1, hireDate: e?.hireDate ?? '', contractType: e?.contractType ?? 'fixed', contractStart: e?.contractStart ?? '', contractEnd: e?.contractEnd ?? '',
   probationEnd: e?.probationEnd ?? '', qiwaStatus: e?.qiwaStatus ?? 'pending', basicSalary: e?.basicSalary ?? 0,
-  employmentKind: (e?.employmentKind ?? 'staff') as 'staff' | 'contractor', payBasis: (e?.payBasis ?? 'monthly') as 'monthly' | 'daily' | 'hourly' | 'task', payRate: e?.payRate ?? 0,
+  employmentKind: (e?.employmentKind ?? 'staff') as 'staff' | 'contractor', payBasis: (e?.payBasis ?? 'monthly') as 'monthly' | 'daily' | 'hourly' | 'task' | 'volunteer', payRate: e?.payRate ?? 0,
   allowances: (e?.allowances ?? [{ code: 'housing', name: 'بدل السكن', amount: 0 }, { code: 'transport', name: 'بدل النقل', amount: 0 }]) as { code: string; name: string; amount: number }[],
   attendanceCode: e?.attendanceCode ?? '', attendanceExempt: e?.attendanceExempt ?? false, mobileAttendance: e?.mobileAttendance ?? false, userId: e?.userId ?? '',
   salaryException: e?.salaryException ?? '', iban: e?.iban ?? '', gosiNumber: e?.gosiNumber ?? '', gosiFirstRegistration: e?.gosiFirstRegistration ?? '',
@@ -87,7 +87,7 @@ async function save() {
       fullName: form.fullName, nationalId: form.nationalId, nationality: form.nationality, isSaudi: form.isSaudi, gender: form.gender, birthDate: nn(form.birthDate),
       phone: nn(form.phone), email: nn(form.email), jobId: form.jobId, unitId: nn(form.unitId), managerId: nn(form.managerId), step: Number(form.step), hireDate: form.hireDate,
       contractType: form.contractType, contractStart: form.contractStart || form.hireDate, contractEnd: nn(form.contractEnd), probationEnd: nn(form.probationEnd), qiwaStatus: form.qiwaStatus,
-      employmentKind: form.employmentKind, payBasis: isC.value ? form.payBasis : null, payRate: isC.value ? Number(form.payRate) : null,
+      employmentKind: form.employmentKind, payBasis: isC.value ? form.payBasis : null, payRate: isC.value && form.payBasis !== 'volunteer' ? Number(form.payRate) : null,
       basicSalary: isC.value ? 0 : Number(form.basicSalary), allowances: isC.value ? [] : form.allowances.filter((a) => a.code).map((a) => ({ code: a.code, amount: Number(a.amount) })),
       attendanceCode: nn(String(form.attendanceCode).trim()), attendanceExempt: form.attendanceExempt, mobileAttendance: form.mobileAttendance, userId: form.userId || null,
       salaryException: nn(form.salaryException), iban: nn(form.iban.replace(/\s/g, '').toUpperCase()), gosiNumber: nn(form.gosiNumber), gosiFirstRegistration: nn(form.gosiFirstRegistration),
@@ -165,12 +165,12 @@ async function save() {
         <div class="hr-fields">
           <label class="field"><span>طريقة احتساب الأجر</span>
             <select v-model="form.payBasis" class="input">
-              <option value="monthly">مبلغ شهري ثابت</option><option value="daily">باليوم</option><option value="hourly">بالساعة</option><option value="task">بالمهمة</option>
+              <option value="monthly">مبلغ شهري ثابت</option><option value="daily">باليوم</option><option value="hourly">بالساعة</option><option value="task">بالمهمة</option><option value="volunteer">متطوع بلا أجر</option>
             </select></label>
-          <label class="field"><span>{{ form.payBasis === 'monthly' ? 'المبلغ الشهري' : form.payBasis === 'daily' ? 'أجر اليوم' : form.payBasis === 'hourly' ? 'أجر الساعة' : 'أجر المهمة' }}</span>
+          <label v-if="form.payBasis !== 'volunteer'" class="field"><span>{{ form.payBasis === 'monthly' ? 'المبلغ الشهري' : form.payBasis === 'daily' ? 'أجر اليوم' : form.payBasis === 'hourly' ? 'أجر الساعة' : 'أجر المهمة' }}</span>
             <input v-model.number="form.payRate" type="number" min="0.01" step="0.01" class="input" required /></label>
         </div>
-        <p class="pm-muted">{{ form.payBasis === 'daily' ? 'إن كان يخضع للحضور تُحسب أيامه من الحضور تلقائيًا، وإلا يكتبها مسؤول الرواتب في كشف المتعاونين.' : form.payBasis === 'monthly' ? 'يُخصم غيابه إن كان يخضع للحضور.' : 'يكتب مسؤول الرواتب العدد كل شهر في كشف المتعاونين.' }}
+        <p class="pm-muted">{{ form.payBasis === 'volunteer' ? 'لا يُصرف له أجر ولا يدخل كشف المتعاونين.' : form.payBasis === 'daily' ? 'إن كان يخضع للحضور تُحسب أيامه من الحضور تلقائيًا، وإلا يكتبها مسؤول الرواتب في كشف المتعاونين.' : form.payBasis === 'monthly' ? 'يُخصم غيابه إن كان يخضع للحضور.' : 'يكتب مسؤول الرواتب العدد كل شهر في كشف المتعاونين.' }}
           ولإعفائه من الحضور اختر «معفى من البصمة» في الأسفل.</p>
       </template>
       <template v-else>

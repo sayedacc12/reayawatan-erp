@@ -274,10 +274,10 @@ export class HrSeed {
 
     await this.seedSelfService(team, { ceoE, programsE, researcherE, projectsE, fundraiserE, financeE, qualityE });
 
-    // المتعاونون بعقود تعاون: مدرب باليوم يخضع للحضور، ومستشار بالساعة ومصمم بالمهمة بلا حضور
+    // المتعاونون بعقود تعاون: مدرب باليوم يخضع للحضور، ومستشار بالساعة ومصمم بالمهمة بلا حضور، ومتطوع بلا أجر
     const trainerJob = await job('مدرب برامج (متعاون)', programs, g1, 2, 'تقديم البرامج التدريبية لعملاء الشركة', ['تنفيذ الدورات', 'إعداد المادة التدريبية'], [], core3(1), programsMgr, true, programProfile);
     const advisorJob = await job('مستشار (متعاون)', exec, g1, 2, 'تقديم الاستشارات المتخصصة للإدارة', ['الاستشارات القانونية والإدارية', 'مراجعة العقود واللوائح'], [], core3(1), ceo);
-    const contractor = async (fullName: string, jobId: string, payBasis: 'monthly' | 'daily' | 'hourly' | 'task', payRate: number, hiredDaysAgo: number, attendanceExempt: boolean) => {
+    const contractor = async (fullName: string, jobId: string, payBasis: 'monthly' | 'daily' | 'hourly' | 'task' | 'volunteer', payRate: number | null, hiredDaysAgo: number, attendanceExempt: boolean) => {
       n++;
       return (await this.people.create(admin, {
         fullName, nationalId: `10${String(50000000 + n * 913).padStart(8, '0')}`, nationality: 'سعودي', isSaudi: true, gender: 'male', jobId,
@@ -289,6 +289,8 @@ export class HrSeed {
     await contractor('فهد عبدالله القحطاني', trainerJob, 'daily', 450, 120, false);
     await contractor('سلمان ناصر العتيبي', advisorJob, 'hourly', 300, 200, true);
     await contractor('ماجد علي الزهراني', advisorJob, 'task', 1500, 90, true);
+    // متطوع بلا أجر: مسجل في الموارد البشرية ولا يدخل كشف المتعاونين
+    await contractor('عبدالرحمن سعد الغامدي', advisorJob, 'volunteer', null, 60, true);
 
     await this.seedAttendanceAndPayroll(team, year);
 

@@ -22,8 +22,8 @@ export type ContractType = (typeof CONTRACT_TYPES)[number];
 /** نوع العلاقة: موظف على الرواتب، أو متعاون بعقد تعاون (كشف مستقل، بلا تأمينات، وحساب مصروف استشارات) */
 export const EMPLOYMENT_KINDS = ['staff', 'contractor'] as const;
 export type EmploymentKind = (typeof EMPLOYMENT_KINDS)[number];
-/** أساس أجر المتعاون: مبلغ شهري ثابت، أو باليوم، أو بالساعة، أو بالمهمة */
-export const PAY_BASES = ['monthly', 'daily', 'hourly', 'task'] as const;
+/** أساس أجر المتعاون: مبلغ شهري ثابت، أو باليوم، أو بالساعة، أو بالمهمة، أو متطوع بلا أجر (لا يدخل كشف المتعاونين) */
+export const PAY_BASES = ['monthly', 'daily', 'hourly', 'task', 'volunteer'] as const;
 export type PayBasis = (typeof PAY_BASES)[number];
 export const QIWA_STATUSES = ['documented', 'pending', 'not_documented'] as const;
 export type QiwaStatus = (typeof QIWA_STATUSES)[number];
@@ -1689,8 +1689,46 @@ export class HrEmployeeDocument {
   createdAt!: Date;
 }
 
+/** سجل استيراد الموظفين من Excel: من استورد ومتى، وأي ملف، ومن أُضيف، وأي حسابات دخول رُبطت */
+@Entity('hr_employee_imports')
+@Index('IDX_hr_employee_imports_org', ['organizationId', 'createdAt'])
+export class HrEmployeeImport {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'file_name', type: 'varchar', length: 250 })
+  fileName!: string;
+
+  /** بصمة SHA-256 للملف المرفوع */
+  @Column({ name: 'file_sha256', type: 'varchar', length: 64 })
+  fileSha256!: string;
+
+  @Column({ name: 'created_by_id', type: 'uuid' })
+  createdById!: string;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @Column({ name: 'employee_ids', type: 'jsonb', default: () => `'[]'` })
+  employeeIds!: string[];
+
+  /** الموظفون المتخطون لأن أرقام هوياتهم مسجلة مسبقًا (رقم الصف فقط) */
+  @Column({ name: 'skipped_rows', type: 'jsonb', default: () => `'[]'` })
+  skippedRows!: number[];
+
+  /** ربط حسابات الدخول: الموظف وحسابه */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  links!: { employeeId: string; userId: string }[];
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
 export const HR_ENTITIES = [
   HrEmployeeDocument, HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
-  HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun,
+  HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun, HrEmployeeImport,
   HrSettings, HrPolicyVersion, HrUnit, HrGrade, HrCompetency, HrJob, HrStaffingPlan, HrEmployee, HrLeaveRequest, HrPerformanceCard,
 ];
