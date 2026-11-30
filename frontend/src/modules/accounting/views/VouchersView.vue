@@ -9,7 +9,7 @@ import { P, VOUCHER_STATUS, sar } from '../lib';
 import '../../../shared/module.css';
 import '../acc.css';
 
-interface Row { id: string; serial: number; voucherDate: string; partyName: string; amount: number; purpose: string; methodLabel: string; cashAccountName: string; counterAccount: string; status: string; stageName: string | null; requestKind: string | null; noCompletionDoc?: boolean; awaitingMe: boolean; createdByName: string }
+interface Row { id: string; serial: number; voucherDate: string; partyName: string; amount: number; purpose: string; methodLabel: string; cashAccountName: string; counterAccount: string; status: string; stageName: string | null; requestKind: string | null; amended?: boolean; amendedFrom?: boolean; noCompletionDoc?: boolean; awaitingMe: boolean; createdByName: string }
 interface List { items: Row[]; counts: Record<string, { count: number; total: number }>; stagesCount: number }
 const props = defineProps<{ kind: 'receipt' | 'payment' }>();
 const session = useSession();
@@ -94,7 +94,9 @@ function saved(r: { id: string }) {
                 <td>
                   <span class="pm-pill" :style="{ '--c': VOUCHER_STATUS[r.status].color }">{{ VOUCHER_STATUS[r.status].label }}</span>
                   <span v-if="r.stageName" class="pm-muted">{{ r.stageName }}</span>
-                  <span v-if="r.requestKind" class="pm-muted req">طلب {{ r.requestKind === 'draft' ? 'إعادة للمسودة' : 'إلغاء' }}</span>
+                  <span v-if="r.requestKind" class="pm-muted req">طلب {{ r.requestKind === 'draft' ? 'إعادة للمسودة' : r.requestKind === 'amend' ? 'تعديل بقيد عكسي' : 'إلغاء' }}</span>
+                  <span v-if="r.amended" class="pm-muted">عُدِّل بقيد عكسي وسند جديد</span>
+                  <span v-if="r.amendedFrom" class="pm-muted">معدَّل من سند سابق</span>
                   <span v-if="r.status === 'completing'" class="pm-muted need">أرفق مستند الصرف من البنك</span>
                   <span v-if="r.noCompletionDoc" class="nodoc" title="حدد المحاسب أنه لا يوجد مستند إتمام صرف">⊘ لا يوجد مستند إتمام صرف</span>
                 </td>

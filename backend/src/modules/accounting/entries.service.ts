@@ -90,12 +90,41 @@ export class EntriesService {
     const locked = e.fiscalYear?.status === 'closed' || (await this.core.isMonthLocked(e.organizationId, monthOf(e.documentDate)));
     return {
       ...this.summary(e, await this.core.typeLabels(e.organizationId)), periodLocked: locked,
+      voucherNote: await this.voucherNote(e),
       lines: (e.lines ?? []).sort((a, b) => a.lineNo - b.lineNo).map((l) => ({
         id: l.id, lineNo: l.lineNo, accountId: l.accountId, accountCode: l.account?.code, accountName: l.account?.name,
         requiresAnalytic: l.account?.requiresAnalytic ?? false,
         debit: l.debit, credit: l.credit, label: l.label, partnerId: l.partnerId, partnerName: l.partner?.name ?? null,
         analytic: l.analytic.map((a) => ({ ...a, code: names.get(a.analyticId)?.code ?? '', name: names.get(a.analyticId)?.name ?? '' })),
       })),
+    };
+  }
+
+  /**
+   * إشارة داخل قيد السند إلى أن سند القبض أُلغي أو عُدِّل بقيد عكسي: تظهر في القيد الأصلي وفي القيد العكسي،
+   * مع رقم السند ورقم القيد المقابل. القيدان ناتجان عن السند فلا يُعدَّلان ولا يُلغيان ولا يُفك ترحيلهما.
+   */
+  private async voucherNote(e: JournalEntry) {
+    if (!e.voucherId || e.source !== 'voucher') return null;
+    const org = e.organizationId;
+    const [v]: { kind: string; serial: number; status: string; reversal_entry_id: string | null; amended_to_id: string | null }[] = await this.db.query(
+      'SELECT kind, serial, status, reversal_entry_id, amended_to_id FROM acc_vouchers WHERE id = $1 AND organization_id = $2', [e.voucherId, org]);
+    if (!v || v.kind !== 'receipt' || v.status !== 'cancelled' || !v.reversal_entry_id) return null;
+    const ids = [v.reversal_entry_id, e.reversesEntryId].filter(Boolean) as string[];
+    const rows: { id: string; entry_no: number; reverses_entry_id: string | null }[] = await this.db.query(
+      'SELECT id, entry_no, reverses_entry_id FROM acc_entries WHERE organization_id = $1 AND (id = ANY($2) OR reverses_entry_id = $3)', [org, ids, e.id]);
+    const isReversal = !!e.reversesEntryId;
+    const other = isReversal ? rows.find((r) => r.id === e.reversesEntryId) : rows.find((r) => r.reverses_entry_id === e.id);
+    if (!other) return null;
+    const [to]: { serial: number }[] = v.amended_to_id
+      ? await this.db.query('SELECT serial FROM acc_vouchers WHERE id = $1 AND organization_id = $2', [v.amended_to_id, org]) : [];
+    const what = to ? `أُلغي سند القبض رقم ${v.serial} لتعديله، وحل محله السند رقم ${to.serial}` : `أُلغي سند القبض رقم ${v.serial}`;
+    return {
+      kind: isReversal ? 'reversal' as const : 'reversed' as const,
+      voucherSerial: v.serial, otherEntryId: other.id, otherEntryNo: other.entry_no,
+      text: isReversal
+        ? `${what}. هذا القيد العكسي يلغي أثر القيد رقم ${other.entry_no}، والقيدان مقفلان لا يُعدَّلان ولا يُلغيان.`
+        : `${what}. عُكس هذا القيد بالقيد رقم ${other.entry_no} ويبقى مرحّلًا كما هو، والقيدان مقفلان لا يُعدَّلان ولا يُلغيان.`,
     };
   }
 
@@ -270,6 +299,29 @@ export class EntriesService {
     if (e.status === 'cancelled') return;
     await this.core.assertWritable(e.organizationId, e.documentDate, em);
     await em.getRepository(JournalEntry).update({ id: e.id }, { status: 'cancelled', cancelledAt: new Date(), cancelledByName: actor.fullName, cancelReason: reason });
+  }
+
+  /**
+   * قيد عكسي لقيد سند معتمد: قيد جديد مرحّل بسطور القيد الأصلي نفسها مع تبديل المدين والدائن.
+   * القيد الأصلي يبقى مرحّلًا كما هو (لا يُلغى ولا يُحذف)، والقيدان معًا أثرهما صفر.
+   * يُسجل بنوع «قيد يومية» برقم جديد في تسلسله، ومرتبطًا بالسند فلا يُعدَّل ولا يُلغى من شاشة القيود.
+   * لا تمر السطور بتحقق القيود الجديدة (cleanLines) عمدًا: العكس يطابق القيد الأصلي حرفيًا ولو أوقف أحد حساباته بعده.
+   */
+  async createReversalEntry(em: EntityManager, actor: OrgUser, entryId: string, date: string, description: string) {
+    const org = actor.organizationId;
+    const e = await this.load(em, org, entryId);
+    if (e.status !== 'posted') throw new ConflictException('القيد الأصلي غير مرحّل، فلا يُعكس');
+    const done = await em.getRepository(JournalEntry).findOne({ where: { organizationId: org, reversesEntryId: e.id, status: 'posted' } });
+    if (done) throw new ConflictException(`القيد رقم ${e.entryNo} معكوس بالفعل بالقيد رقم ${done.entryNo}`);
+    const year = await this.core.assertWritable(org, date, em);
+    await this.assertNoApprovedInventory(em, year);
+    const lines = await em.getRepository(JournalLine).find({ where: { entryId: e.id, organizationId: org }, order: { lineNo: 'ASC' } });
+    const reversed: CleanLine[] = lines.map((l) => ({
+      accountId: l.accountId, debit: l.credit, credit: l.debit, label: l.label, partnerId: l.partnerId, analytic: l.analytic ?? [],
+    }));
+    const entry = await this.insert(em, actor, year, 'journal', { documentDate: date, description, counterparty: e.counterparty }, reversed, 'posted', 'voucher');
+    await em.getRepository(JournalEntry).update({ id: entry.id, organizationId: org }, { voucherId: e.voucherId, reversesEntryId: e.id });
+    return { ...entry, voucherId: e.voucherId, reversesEntryId: e.id };
   }
 
   /** قيد آلي (القيد الافتتاحي للسنة الجديدة): مرحّل مباشرة */

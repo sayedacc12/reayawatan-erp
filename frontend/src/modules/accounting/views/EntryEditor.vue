@@ -15,6 +15,7 @@ interface Entry {
   id: string; entryNo: number; voucherType: string; voucherLabel: string; voucherNo: string; fiscalYear: number; entryDate: string; documentDate: string;
   description: string; counterparty: string | null; status: string; source: string; total: number; createdByName: string; postedAt: string | null; postedByName: string | null;
   cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null; voucherId: string | null; periodLocked: boolean; createdAt: string;
+  voucherNote?: { kind: 'reversal' | 'reversed'; voucherSerial: number; otherEntryId: string; otherEntryNo: number; text: string } | null;
   lines: { accountId: string; accountCode: string; accountName: string; debit: number; credit: number; label: string | null; partnerId: string | null; partnerName: string | null; analytic: (Share & { code: string; name: string })[] }[];
 }
 const props = defineProps<{ id?: string }>();
@@ -155,6 +156,11 @@ loadDocTypes();
       </div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
+    <div v-if="entry?.voucherNote" class="ro-note">
+      <b>🔒 {{ entry.voucherNote.kind === 'reversal' ? 'قيد عكسي لإلغاء سند قبض' : 'سند القبض ملغي' }}</b>
+      <span>{{ entry.voucherNote.text }}
+        <RouterLink :to="`/accounting/entries/${entry.voucherNote.otherEntryId}`" class="pm-link no-print">فتح القيد رقم {{ entry.voucherNote.otherEntryNo }}</RouterLink></span>
+    </div>
     <div v-if="entry?.source === 'assets'" class="ro-note no-print">
       <b>🔒 للاطلاع فقط</b>
       <span>هذا {{ entry.voucherLabel }} يصدر من الأصول الثابتة، ولا يُنشأ ولا يُعدَّل ولا يُلغى من النظام المالي. إلغاؤه يكون من

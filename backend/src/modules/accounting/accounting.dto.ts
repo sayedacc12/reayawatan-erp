@@ -461,8 +461,8 @@ export class NoCompletionDocDto {
 }
 
 export class VoucherRequestDto {
-  @IsIn(['draft', 'cancel'], { message: 'اختر نوع الطلب' })
-  kind!: 'draft' | 'cancel';
+  @IsIn(['draft', 'cancel', 'amend'], { message: 'اختر نوع الطلب' })
+  kind!: 'draft' | 'cancel' | 'amend';
 
   @trim() @IsString({ message: 'اكتب السبب' }) @MinLength(3, { message: 'اكتب السبب' }) @MaxLength(1000)
   reason!: string;

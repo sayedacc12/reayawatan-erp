@@ -162,13 +162,30 @@ export class AccountingSeed {
       lines: [{ accountId: id('4120300903'), debit: 1500, credit: 0, analytic: share('CC02') }, { accountId: id('2130200201'), debit: 0, credit: 1500 }],
     });
 
-    // سند قبض ملغي بعد اعتماده (اعتماد ثنائي): طلب المدير المالي واعتمده مدير النظام
+    // سند قبض ملغي بعد اعتماده (اعتماد ثنائي) بقيد عكسي، ويبقى قيده الأصلي مرحّلًا: طلب المدير المالي واعتمده مدير النظام
     const wrong = await this.vouchers.create(admin, 'receipt', {
       voucherDate: dayOf(month, 2), partyName: 'متبرع (سند مكرر)', amount: 1000, purpose: 'تبرع عام', method: 'cash', cashAccountId: box.id, counterAccountId: id('3110200201'),
     });
     await approveAll(wrong.id, 2);
     await this.vouchers.request(finance, wrong.id, { kind: 'cancel', reason: 'السند مكرر لنفس الإيصال' });
     await this.vouchers.decideRequest(admin, wrong.id, { decision: 'approve' });
+
+    // تعديل سند قبض معتمد بقيد عكسي (اعتماد ثنائي): طلب المدير المالي واعتمده مدير النظام، فسُجل قيد عكسي
+    // وأُلغي السند الأول وبقي ظاهرًا، ثم عُدّلت النسخة الجديدة (اسم المتبرع والمبلغ) واعتُمدت برقم جديد
+    const typo = await this.vouchers.create(admin, 'receipt', {
+      voucherDate: dayOf(month, 3), partyName: 'خالد المطيري', amount: 2500, purpose: 'تبرع لبرنامج إفطار صائم', method: 'transfer', methodRef: `TRX-${year}-AM1`,
+      cashAccountId: rajhi.id, counterAccountId: id('3110200401'),
+    });
+    await approveAll(typo.id, 2);
+    await this.vouchers.request(finance, typo.id, { kind: 'amend', reason: 'اسم المتبرع الصحيح خالد بن سعد المطيري، والمبلغ 2,750 ريالًا حسب كشف البنك' });
+    const amended = await this.vouchers.decideRequest(admin, typo.id, { decision: 'approve' });
+    if (amended.amendedTo) {
+      await this.vouchers.update(admin, amended.amendedTo.id, {
+        voucherDate: dayOf(month, 3), partyName: 'خالد بن سعد المطيري', amount: 2750, purpose: 'تبرع لبرنامج إفطار صائم', method: 'transfer', methodRef: `TRX-${year}-AM1`,
+        cashAccountId: rajhi.id, counterAccountId: id('3110200401'),
+      });
+      await approveAll(amended.amendedTo.id, 2);
+    }
 
     // سند قبض من عميل مسجل: الحساب المقابل يُؤخذ تلقائيًا من ملف العميل
     const fromStore = await this.vouchers.create(admin, 'receipt', {

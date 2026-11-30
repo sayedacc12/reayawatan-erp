@@ -13,18 +13,20 @@ interface V {
   method: string; methodLabel: string; methodRef: string | null; cashAccountId: string | null; cashAccountName: string | null; cashKind: string; cashGl: string;
   counterAccountId: string; counterAccountCode: string; counterAccountName: string; analytic: { analyticId: string; percent: number; code: string; name: string }[];
   status: string; statusLabel: string; stages: { id: string; name: string; instructions: string | null }[]; currentStageId: string | null; stageName: string | null;
-  request: { kind: 'draft' | 'cancel'; byName: string; reason: string; at: string } | null;
-  entries: { id: string; entryNo: number; status: string; cancelReason: string | null; postedAt: string | null; cancelledAt: string | null }[];
+  request: { kind: 'draft' | 'cancel' | 'amend'; byName: string; reason: string; at: string } | null;
+  amendedFrom: VLink | null; amendedTo: VLink | null; reversalEntryId: string | null; amendable: boolean;
+  entries: { id: string; entryNo: number; status: string; reversal: boolean; cancelReason: string | null; postedAt: string | null; cancelledAt: string | null }[];
   entryId: string | null; approvedAt: string | null; createdByName: string; createdAt: string; organization: { name: string; taxNumber: string | null };
   actions: { id: string; action: string; label: string; stageName: string | null; note: string | null; actorName: string; at: string }[];
   lockedSource?: boolean; lines?: { accountCode: string; accountName: string; debit: number; credit: number; label: string | null }[] | null;
   noCompletionDoc: boolean; completedAt: string | null; completionStage: boolean;
   files: { id: string; kind: 'attachment' | 'completion'; kindLabel: string; name: string; mime: string; size: number; note: string | null; uploadedByName: string; at: string }[];
   can: {
-    edit: boolean; submit: boolean; decide: boolean; approveDirect: boolean; cancelDraft: boolean; request: boolean; decideRequest: boolean;
+    edit: boolean; submit: boolean; decide: boolean; approveDirect: boolean; cancelDraft: boolean; request: boolean; decideRequest: boolean; amend: boolean; toDraft: boolean;
     complete: boolean; setNoCompletion: boolean; attach: boolean; removeFile: boolean;
   };
 }
+interface VLink { id: string; serial: number; status: string; statusLabel: string }
 const props = defineProps<{ id: string }>();
 const toast = useToast();
 const v = ref<V | null>(null);
@@ -65,8 +67,15 @@ function decide(decision: 'approve' | 'reject' | 'return') {
     ? (isLast.value ? (v.value!.completionStage ? 'اعتُمد السند، وينتظر إتمام الصرف' : 'اعتُمد السند ورُحّل قيده') : 'تمت الموافقة')
     : decision === 'reject' ? 'رُفض السند' : 'أُعيد السند للتعديل');
 }
-function request(kind: 'draft' | 'cancel') {
-  const reason = prompt(kind === 'draft' ? 'سبب إعادة السند للمسودة (يُعكس القيد ويبقى رقمه):' : 'سبب إلغاء السند (يبقى رقمه ويظهر ملغيًا):');
+function request(kind: 'draft' | 'cancel' | 'amend') {
+  if (kind === 'amend') {
+    const why = prompt('سبب تعديل السند:\nبعد اعتماد الطلب من مستخدم آخر يُسجل قيد عكسي يلغي أثر قيد هذا السند (ويبقى القيد الأصلي كما هو)، ويُلغى هذا السند ويبقى ظاهرًا برقمه، ثم تُنشأ نسخة منه مسودة برقم جديد تعدّلها وترسلها للاعتماد.');
+    if (why) call('/request', { kind, reason: why }, 'أُرسل طلب التعديل للاعتماد الثاني');
+    return;
+  }
+  const reason = prompt(kind === 'draft' ? 'سبب إعادة السند للمسودة (يُعكس القيد ويبقى رقمه):'
+    : isR.value && v.value!.status === 'approved' ? 'سبب إلغاء السند (يبقى رقمه ويظهر ملغيًا، ويُسجل قيد عكسي يلغي أثر قيده، ويبقى القيد الأصلي مرحّلًا):'
+    : 'سبب إلغاء السند (يبقى رقمه ويظهر ملغيًا):');
   if (!reason) return;
   const msg = v.value!.status === 'completing' ? (kind === 'draft' ? 'أُعيد السند للمسودة' : 'أُلغي السند') : v.value!.status !== 'approved' ? 'أُلغي السند' : isR.value ? 'أُرسل الطلب للاعتماد الثاني' : kind === 'draft' ? 'أُعيد السند للمسودة وعُكس قيده' : 'أُلغي السند وعُكس قيده';
   call('/request', { kind, reason }, msg);
@@ -74,8 +83,11 @@ function request(kind: 'draft' | 'cancel') {
 function decideRequest(decision: 'approve' | 'reject') {
   const note = decision === 'reject' ? prompt('سبب رفض الطلب:') : null;
   if (decision === 'reject' && !note) return;
-  if (decision === 'approve' && !confirm('اعتماد الطلب؟ سيُعكس قيد السند.')) return;
-  call('/request/decide', { decision, note }, decision === 'approve' ? 'نُفّذ الطلب وعُكس القيد' : 'رُفض الطلب');
+  const amend = v.value!.request?.kind === 'amend';
+  if (decision === 'approve' && !confirm(amend
+    ? 'اعتماد طلب التعديل؟ سيُسجل قيد عكسي، ويُلغى هذا السند، وتُنشأ نسخة مسودة برقم جديد للتعديل.'
+    : 'اعتماد الطلب؟ سيُعكس قيد السند.')) return;
+  call('/request/decide', { decision, note }, decision === 'approve' ? (amend ? 'سُجل القيد العكسي وأُنشئ السند الجديد مسودة' : 'نُفّذ الطلب وعُكس القيد') : 'رُفض الطلب');
 }
 const stageIdx = computed(() => v.value?.stages.findIndex((s) => s.id === v.value!.currentStageId) ?? -1);
 const isLast = computed(() => !!v.value && stageIdx.value === v.value.stages.length - 1);
@@ -166,8 +178,9 @@ function saved() {
           <button class="btn ac-ghost" :disabled="busy" @click="decide('reject')">رفض</button>
         </template>
         <button v-if="v.can.cancelDraft" class="btn ac-ghost" :disabled="busy" @click="request('cancel')">إلغاء السند</button>
+        <button v-if="v.can.amend" class="btn ac-ghost" :disabled="busy" @click="request('amend')">تعديل السند (قيد عكسي)</button>
         <template v-if="v.can.request">
-          <button class="btn ac-ghost" :disabled="busy" @click="request('draft')">إعادة للمسودة</button>
+          <button v-if="v.can.toDraft" class="btn ac-ghost" :disabled="busy" @click="request('draft')">إعادة للمسودة</button>
           <button class="btn ac-ghost" :disabled="busy" @click="request('cancel')">إلغاء السند</button>
         </template>
         <button class="btn ac-ghost" onclick="window.print()">طباعة</button>
@@ -175,12 +188,23 @@ function saved() {
     </section>
 
     <div v-if="v.request" class="ac-warn pulse no-print">
-      <div style="flex: 1"><b>طلب {{ v.request.kind === 'draft' ? 'إعادة السند للمسودة' : 'إلغاء السند' }} من {{ v.request.byName }}</b><div class="pm-muted">{{ v.request.reason }} · {{ dt(v.request.at) }}</div>
+      <div style="flex: 1"><b>طلب {{ v.request.kind === 'draft' ? 'إعادة السند للمسودة' : v.request.kind === 'amend' ? 'تعديل السند بقيد عكسي' : 'إلغاء السند' }} من {{ v.request.byName }}</b><div class="pm-muted">{{ v.request.reason }} · {{ dt(v.request.at) }}</div>
         <div class="pm-muted">يحتاج اعتمادًا ثانيًا من مستخدم آخر لديه صلاحية الاعتماد الثاني لإلغاء سندات القبض.</div></div>
       <template v-if="v.can.decideRequest">
         <button class="btn btn-sm btn-primary" :disabled="busy" @click="decideRequest('approve')">اعتماد الطلب</button>
         <button class="btn btn-sm" :disabled="busy" @click="decideRequest('reject')">رفض</button>
       </template>
+    </div>
+
+    <div v-if="v.amendedTo" class="ac-warn no-print">
+      <div style="flex: 1"><b>عُدِّل هذا السند بقيد عكسي</b>
+        <div class="pm-muted">أُلغي السند، وسُجل قيد عكسي يلغي أثر قيده (القيد الأصلي باقٍ مرحّلًا)، وحل محله سند القبض رقم {{ v.amendedTo.serial }} ({{ v.amendedTo.statusLabel }}).</div></div>
+      <RouterLink class="btn btn-sm btn-primary" :to="`/accounting/vouchers/${v.amendedTo.id}`">فتح السند الجديد</RouterLink>
+    </div>
+    <div v-if="v.amendedFrom" class="ac-warn no-print">
+      <div style="flex: 1"><b>سند معدَّل من سند القبض رقم {{ v.amendedFrom.serial }}</b>
+        <div class="pm-muted">أُنشئ هذا السند بعد عكس قيد السند السابق. عدّله ثم أرسله للاعتماد ليُرحَّل كسند قبض جديد.</div></div>
+      <RouterLink class="btn btn-sm" :to="`/accounting/vouchers/${v.amendedFrom.id}`">فتح السند السابق</RouterLink>
     </div>
 
     <section v-if="v.status === 'completing'" class="complete-box no-print">
@@ -272,6 +296,7 @@ function saved() {
           <RouterLink v-for="e in v.entries" :key="e.id" :to="`/accounting/entries/${e.id}`" :class="['erow', e.status]">
             <span>القيد <b class="ac-code">{{ e.entryNo }}</b></span>
             <span class="pm-pill" :style="{ '--c': ENTRY_STATUS[e.status].color }">{{ ENTRY_STATUS[e.status].label }}</span>
+            <span v-if="e.reversal" class="pm-pill" style="--c: #b45309">قيد عكسي</span>
             <small v-if="e.cancelReason" class="pm-muted">{{ e.cancelReason }}</small>
           </RouterLink>
         </section>
@@ -346,7 +371,7 @@ function saved() {
 .log li { position: relative; padding: 0 22px 14px 0; border-inline-start: 2px solid var(--border); margin-inline-start: 6px; padding-inline-start: 16px; }
 .log li::before { content: ''; position: absolute; inset-inline-start: -7px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--primary); }
 .log li.reject::before, .log li.cancel::before, .log li.to_draft::before { background: #ef4444; }
-.log li.return::before, .log li.request_draft::before, .log li.request_cancel::before { background: #f59e0b; }
+.log li.return::before, .log li.request_draft::before, .log li.request_cancel::before, .log li.request_amend::before, .log li.amend::before, .log li.amended_from::before { background: #f59e0b; }
 .log li.final::before, .log li.complete::before { background: #10b981; box-shadow: 0 0 10px #10b981; }
 .log li.final_wait::before { background: #0ea5e9; }
 .complete-box { position: relative; overflow: hidden; border-radius: 18px; padding: 18px 20px; margin-bottom: 18px; color: #0c4a6e;

@@ -461,6 +461,7 @@ export interface AnalyticShare { analyticId: string; percent: number }
 @Index('UQ_acc_entries_org_no', ['organizationId', 'entryNo'], { unique: true })
 @Index('UQ_acc_entries_voucher', ['fiscalYearId', 'voucherType', 'voucherSerial'], { unique: true, where: `status <> 'cancelled'` })
 @Index('IDX_acc_entries_org_date', ['organizationId', 'documentDate'])
+@Index('IDX_acc_entries_reverses', ['organizationId', 'reversesEntryId'], { where: `"reverses_entry_id" IS NOT NULL` })
 export class JournalEntry {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -511,6 +512,10 @@ export class JournalEntry {
   /** السند الذي نتج عنه القيد */
   @Column({ name: 'voucher_id', type: 'uuid', nullable: true })
   voucherId!: string | null;
+
+  /** القيد الأصلي الذي يعكسه هذا القيد (قيد عكسي لتعديل سند قبض معتمد). القيدان يبقيان مرحّلين وأثرهما معًا صفر */
+  @Column({ name: 'reverses_entry_id', type: 'uuid', nullable: true })
+  reversesEntryId!: string | null;
 
   @Column(money('total'))
   total!: number;
@@ -789,7 +794,7 @@ export class Voucher {
 
   /** طلب إعادة للمسودة أو إلغاء (سند القبض باعتماد ثنائي) */
   @Column({ name: 'request_kind', type: 'varchar', length: 10, nullable: true })
-  requestKind!: 'draft' | 'cancel' | null;
+  requestKind!: 'draft' | 'cancel' | 'amend' | null;
 
   @Column({ name: 'request_by_id', type: 'uuid', nullable: true })
   requestById!: string | null;
@@ -819,6 +824,18 @@ export class Voucher {
   /** وقت إتمام الصرف بإرفاق مستند البنك (وعنده يُرحَّل القيد) */
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt!: Date | null;
+
+  /** تعديل سند القبض المعتمد: السند الأصلي الذي نُسخ منه هذا السند الجديد */
+  @Column({ name: 'amended_from_id', type: 'uuid', nullable: true })
+  amendedFromId!: string | null;
+
+  /** تعديل سند القبض المعتمد: السند الجديد الذي حل محل هذا السند الملغي */
+  @Column({ name: 'amended_to_id', type: 'uuid', nullable: true })
+  amendedToId!: string | null;
+
+  /** القيد العكسي الذي ألغى أثر قيد هذا السند عند تعديله (القيد الأصلي يبقى مرحّلًا) */
+  @Column({ name: 'reversal_entry_id', type: 'uuid', nullable: true })
+  reversalEntryId!: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
