@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../../../api';
@@ -82,7 +83,8 @@ const who = (i: SepItem) => i.approverName ?? i.roleName ?? i.kindLabel;
     <template v-else>
       <section class="ess-banner" :style="{ '--c': SEP_COLOR[s.status] }">
         <div class="row">
-          <div>
+          <EmployeePhoto :employee-id="s.employee.id" :photo-at="s.employee.photoAt" :name="s.employee.fullName" :size="60" radius="18px" />
+          <div style="flex: 1">
             <p class="ess-kicker" style="color: rgba(255,255,255,.85)">ملف إنهاء خدمة رقم {{ s.separationNo }}{{ s.fromRequest ? ' · من طلب استقالة' : '' }}</p>
             <h1>{{ s.employee.fullName }}</h1>
             <p style="margin: 0; opacity: .92">{{ s.employee.jobTitle }} · {{ s.employee.unitName }} · {{ s.reasonLabel }} · آخر يوم عمل {{ fmtDate(s.lastWorkingDay) }}</p>

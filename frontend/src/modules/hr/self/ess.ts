@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import { api } from '../../../api';
 
 /** الخدمة الذاتية: حالة مشتركة بين الشاشات (هل المستخدم موظف؟ مدير؟ ووضع العرض) */
-export interface EssSummary { linked: boolean; employee: { id: string; fullName: string; employeeNo: number; gender: string } | null; isManager: boolean; team: number; awaiting: number }
+export interface EssSummary { linked: boolean; employee: { id: string; fullName: string; employeeNo: number; gender: string; photoAt?: string | null } | null; isManager: boolean; team: number; awaiting: number }
 
 const MODE_KEY = 'erp.ess.mode';
 const readMode = (): 'employee' | 'manager' => {

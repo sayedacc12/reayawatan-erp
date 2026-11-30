@@ -60,7 +60,7 @@ export class PeopleService {
       unitName: units.get(e.unitId)?.name ?? '', jobTitle: jobs.get(e.jobId)?.title ?? '', gradeName: e.gradeId ? grades.get(e.gradeId)?.code ?? null : null,
       hireDate: e.hireDate, contractType: e.contractType, contractTypeLabel: CONTRACT_AR[e.contractType], contractEnd: e.contractEnd,
       qiwaStatus: e.qiwaStatus, status: e.status, terminationDate: e.terminationDate, userId: e.userId,
-      employmentKind: e.employmentKind,
+      employmentKind: e.employmentKind, photoAt: e.photoAt,
       gross: salaries ? (e.employmentKind === 'contractor' ? null : round2(e.basicSalary + e.allowances.reduce((s, a) => s + a.amount, 0))) : null,
     }));
   }

@@ -541,7 +541,7 @@ export class SeparationService implements OnModuleInit {
     return {
       ...this.row(s, e),
       organizationName: org1?.name ?? '',
-      employee: { id: e.id, fullName: e.fullName, employeeNo: e.employeeNo, nationalId: a.hr || a.owner ? e.nationalId : null, jobTitle: job?.title ?? '', unitName: unit?.name ?? '', hireDate: e.hireDate, iban: a.hr || a.owner ? e.iban : null },
+      employee: { id: e.id, fullName: e.fullName, employeeNo: e.employeeNo, nationalId: a.hr || a.owner ? e.nationalId : null, jobTitle: job?.title ?? '', unitName: unit?.name ?? '', hireDate: e.hireDate, photoAt: e.photoAt, iban: a.hr || a.owner ? e.iban : null },
       noticeDate: s.noticeDate, note: s.note, requestId: s.requestId,
       items: s.items.map((i) => {
         const c = this.canClear(a.me, i);

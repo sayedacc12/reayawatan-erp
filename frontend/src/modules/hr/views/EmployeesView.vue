@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../../api';
@@ -52,7 +53,7 @@ const total = computed(() => shown.value.reduce((s, r) => s + (r.gross ?? 0), 0)
           <tbody>
             <tr v-for="r in shown" :key="r.id" class="hr-row-click" @click="router.push(`/hr/employees/${r.id}`)">
               <td class="hr-num">{{ r.employeeNo }}</td>
-              <td><b>{{ r.fullName }}</b><span v-if="r.employmentKind === 'contractor'" class="pm-tag hr-tag-contractor">متعاون</span><span class="pm-muted">{{ r.isSaudi ? 'سعودي' : r.nationality }} · <span class="hr-code">{{ r.nationalId }}</span></span></td>
+              <td><EmployeePhoto :employee-id="r.id" :photo-at="r.photoAt" :name="r.fullName" :size="30" style="margin-inline-end: 6px; float: inline-start" /><b>{{ r.fullName }}</b><span v-if="r.employmentKind === 'contractor'" class="pm-tag hr-tag-contractor">متعاون</span><span class="pm-muted">{{ r.isSaudi ? 'سعودي' : r.nationality }} · <span class="hr-code">{{ r.nationalId }}</span></span></td>
               <td>{{ r.jobTitle }}<span class="pm-muted">{{ r.unitName }}{{ r.gradeName ? ` · ${r.gradeName}` : '' }}</span></td>
               <td>{{ fmtDate(r.hireDate) }}</td>
               <td>{{ r.contractTypeLabel }}<span v-if="r.contractEnd" class="pm-muted">حتى {{ fmtDate(r.contractEnd) }}</span></td>

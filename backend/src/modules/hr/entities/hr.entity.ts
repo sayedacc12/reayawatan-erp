@@ -102,6 +102,16 @@ export interface AttendanceConfig {
 }
 export interface AttendanceSite { id: string; name: string; lat: number; lng: number; radius: number }
 
+/**
+ * نوع مستند في أرشيف الموظف. hasExpiry: له تاريخ انتهاء يُنبَّه قبله بـ alertDays يومًا.
+ * multiple: يقبل أكثر من ملف ساري (مثل الشهادات)، وإلا فالملف الجديد يحل محل السابق ويبقى السابق في السجل.
+ * sync: يحدّث تاريخ انتهاء الهوية أو الجواز في ملف الموظف (فتعمل تنبيهاتهما القائمة).
+ */
+export interface DocumentType {
+  code: string; name: string; hasExpiry: boolean; alertDays: number; required: boolean; multiple: boolean; isActive: boolean;
+  sync: 'id' | 'passport' | null;
+}
+
 /** إعدادات الموارد البشرية لكل جمعية: مستويات الهيكل والترقيم */
 @Entity('hr_settings')
 export class HrSettings {
@@ -133,6 +143,14 @@ export class HrSettings {
   /** إعدادات خطط التطوير والتدريب: مراحل الاعتماد وأنواع الأنشطة التطويرية */
   @Column({ name: 'development_config', type: 'jsonb', default: () => `'{}'` })
   developmentConfig!: Partial<DevelopmentConfig>;
+
+  /** أنواع مستندات أرشيف الموظف (الهوية، العقد الموقع، الشهادات...) وهل لها تاريخ انتهاء ومتى يُنبَّه قبله */
+  @Column({ name: 'document_types', type: 'jsonb', nullable: true })
+  documentTypes!: DocumentType[] | null;
+
+  /** سجل تعديل أنواع المستندات: من عدّل ومتى، والأنواع قبل التعديل وبعده (آخر 30 تعديلًا) */
+  @Column({ name: 'document_types_log', type: 'jsonb', nullable: true })
+  documentTypesLog!: { at: string; by: string; byName: string; before: DocumentType[]; after: DocumentType[] }[] | null;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
@@ -550,6 +568,16 @@ export class HrEmployee {
 
   @Column({ name: 'passport_expiry', type: 'date', nullable: true })
   passportExpiry!: string | null;
+
+  /** الصورة الشخصية: مفتاح الملف ونوعه ووقت رفعها (يُستخدم لتحديث الصورة المخزنة في المتصفح) */
+  @Column({ name: 'photo_key', type: 'varchar', length: 200, nullable: true, select: false })
+  photoKey!: string | null;
+
+  @Column({ name: 'photo_mime', type: 'varchar', length: 40, nullable: true })
+  photoMime!: string | null;
+
+  @Column({ name: 'photo_at', type: 'timestamptz', nullable: true })
+  photoAt!: Date | null;
 
   // ---- الإجازات ----
   /** الأرصدة الافتتاحية عند بدء استخدام النظام: { annual: 12 } */
@@ -1593,8 +1621,76 @@ export class HrContractTemplate {
   updatedAt!: Date;
 }
 
+/**
+ * مستند في أرشيف الموظف: صورة الهوية، العقد الموقع، الشهادات، السيرة الذاتية، وأي نوع تضيفه الجمعية.
+ * لا يُحذف نهائيًا: الحذف يحتاج سببًا ويبقى في السجل، والمستند البديل يحل محل السابق (status replaced).
+ */
+export type EmployeeDocStatus = 'active' | 'replaced' | 'deleted';
+
+@Entity('hr_employee_documents')
+@Index('IX_hr_employee_documents_emp', ['organizationId', 'employeeId'])
+export class HrEmployeeDocument {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'employee_id', type: 'uuid' })
+  employeeId!: string;
+
+  @Column({ name: 'type_code', type: 'varchar', length: 40 })
+  typeCode!: string;
+
+  /** وصف اختياري مثل: بكالوريوس خدمة اجتماعية */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  title!: string | null;
+
+  @Column({ name: 'file_key', type: 'varchar', length: 200, select: false })
+  fileKey!: string;
+
+  @Column({ name: 'file_name', type: 'varchar', length: 200 })
+  fileName!: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  mime!: string;
+
+  @Column({ type: 'int' })
+  size!: number;
+
+  @Column({ name: 'issue_date', type: 'date', nullable: true })
+  issueDate!: string | null;
+
+  @Column({ name: 'expiry_date', type: 'date', nullable: true })
+  expiryDate!: string | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'active' })
+  status!: EmployeeDocStatus;
+
+  @Column({ name: 'uploaded_by_name', type: 'varchar', length: 200 })
+  uploadedByName!: string;
+
+  @Column({ name: 'uploaded_by', type: 'uuid', nullable: true })
+  uploadedBy!: string | null;
+
+  @Column({ name: 'removed_by', type: 'uuid', nullable: true })
+  removedBy!: string | null;
+
+  @Column({ name: 'removed_by_name', type: 'varchar', length: 200, nullable: true })
+  removedByName!: string | null;
+
+  @Column({ name: 'removed_at', type: 'timestamptz', nullable: true })
+  removedAt!: Date | null;
+
+  @Column({ name: 'remove_reason', type: 'varchar', length: 300, nullable: true })
+  removeReason!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
 export const HR_ENTITIES = [
-  HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
+  HrEmployeeDocument, HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
   HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun,
   HrSettings, HrPolicyVersion, HrUnit, HrGrade, HrCompetency, HrJob, HrStaffingPlan, HrEmployee, HrLeaveRequest, HrPerformanceCard,
 ];

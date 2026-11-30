@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { createReadStream } from 'fs';
-import { mkdir, rm, writeFile } from 'fs/promises';
+import { createReadStream, existsSync } from 'fs';
+import { mkdir, readFile, rm, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -39,8 +39,13 @@ export class FileStore {
     return { key, mime, name };
   }
 
+  /** الملف المفقود من القرص يُرد بـ 404، وخطأ القراءة لاحقًا لا يُسقط الخادم (يُقطع الرد فقط) */
   open(key: string) {
-    return createReadStream(this.path(key));
+    const path = this.path(key);
+    if (!existsSync(path)) throw new NotFoundException('الملف غير موجود');
+    const stream = createReadStream(path);
+    stream.on('error', () => stream.destroy());
+    return stream;
   }
 
   async remove(key: string) {

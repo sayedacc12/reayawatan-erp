@@ -20,7 +20,7 @@ export interface Settlement {
 }
 export interface SepDetail extends Omit<SepRow, 'items'> {
   organizationName: string;
-  employee: { id: string; fullName: string; employeeNo: number; nationalId: string | null; jobTitle: string; unitName: string; hireDate: string; iban: string | null };
+  employee: { id: string; fullName: string; employeeNo: number; nationalId: string | null; jobTitle: string; unitName: string; hireDate: string; iban: string | null; photoAt?: string | null };
   noticeDate: string | null; note: string | null; requestId: string | null;
   items: SepItem[];
   settlement: Settlement | null; preview: Settlement | null; plan: { problems: string[]; lines: { accountId: string; debit: number; credit: number; label: string }[] } | null;

@@ -5,6 +5,8 @@ import { AccountsService } from '../accounting/accounts.service';
 import { AttendanceService } from '../hr/attendance.service';
 import { DevelopmentService } from '../hr/development.service';
 import { ContractsService } from '../hr/contracts.service';
+import { DocumentsService } from '../hr/documents.service';
+import { crc32, deflateSync } from 'zlib';
 import { HrCore, today } from '../hr/hr-core.service';
 import { defaultPolicy } from '../hr/hr-policy';
 import { OrgService } from '../hr/org.service';
@@ -37,6 +39,7 @@ export class HrSeed {
     private readonly requests: RequestsService,
     private readonly separations: SeparationService,
     private readonly contracts: ContractsService,
+    private readonly documents: DocumentsService,
   ) {}
 
   async run(team: DemoTeam) {
@@ -291,6 +294,7 @@ export class HrSeed {
 
     await this.seedSeparation(team, accountantE, accId);
     await this.seedContracts(team, ceoE);
+    await this.seedDocuments(team);
   }
 
   /**
@@ -316,6 +320,40 @@ export class HrSeed {
         ? { ...c, body: 'يعمل الطرف الثاني بدوام جزئي بساعات تقل عن نصف ساعات العمل اليومية المعتادة ({{ساعات العمل اليومية}} ساعات)، وفق جدول يتفق عليه الطرفان كتابة.' }
         : c),
     }));
+  }
+
+  /**
+   * أرشيف الموظفين: نوع إضافي «شهادة الصحة» بتاريخ انتهاء وتنبيه قبل 30 يومًا، وصورة الهوية والعقد الموقع
+   * والسيرة الذاتية والشهادات لأغلب الموظفين، وشهادة صحة تنتهي بعد 12 يومًا وأخرى منتهية لتظهر التنبيهات،
+   * وموظف بلا عقد موقع ليظهر تنبيه «مطلوب غير مرفوع». وصور شخصية ملونة لأوائل الموظفين.
+   */
+  private async seedDocuments(team: DemoTeam) {
+    const { admin } = team;
+    const org = admin.organizationId;
+    const types = await this.documents.getTypes(admin);
+    const saved = await this.documents.saveTypes(admin, [
+      ...types.map(({ documents: _d, sync: _s, ...t }) => t),
+      { name: 'شهادة الصحة', hasExpiry: true, alertDays: 30, required: false, multiple: false, isActive: true },
+    ]);
+    const health = saved.find((t) => t.name === 'شهادة الصحة')!.code;
+    const file = (name: string, buffer: Buffer) => ({ buffer, size: buffer.length, originalname: Buffer.from(name, 'utf8').toString('latin1') } as Express.Multer.File);
+    const pdf = (name: string) => file(name, Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'));
+    const emps = await this.db.getRepository(HrEmployee).find({ where: { organizationId: org, status: 'active' }, order: { employeeNo: 'ASC' } });
+    const PALETTE: [number, number, number][] = [[20, 184, 166], [99, 102, 241], [245, 158, 11], [236, 72, 153], [14, 165, 233], [34, 197, 94]];
+    for (const [i, e] of emps.entries()) {
+      const up = (typeCode: string, f: Express.Multer.File, extra: { title?: string; issueDate?: string; expiryDate?: string } = {}) =>
+        this.documents.upload(admin, e.id, { typeCode, ...extra }, f);
+      await up('national_id', file('الهوية.png', demoPng(PALETTE[i % PALETTE.length], 64, 40)), { expiryDate: e.idExpiry ?? daysAhead(700) });
+      if (i !== 2) await up('signed_contract', pdf('عقد العمل الموقع.pdf'), { issueDate: e.hireDate });
+      if (i % 2 === 0) await up('cv', pdf('السيرة الذاتية.pdf'));
+      if (i < 4) {
+        await up('certificates', pdf('بكالوريوس.pdf'), { title: 'بكالوريوس', issueDate: daysAgo(3000) });
+        if (i === 0) await up('certificates', pdf('ماجستير.pdf'), { title: 'ماجستير إدارة المنظمات غير الربحية', issueDate: daysAgo(1200) });
+      }
+      if (i === 1) await up(health, file('شهادة الصحة.png', demoPng([239, 68, 68], 40, 40)), { issueDate: daysAgo(353), expiryDate: daysAhead(12) });
+      if (i === 3) await up(health, file('شهادة الصحة.png', demoPng([239, 68, 68], 40, 40)), { issueDate: daysAgo(370), expiryDate: daysAgo(5) });
+      if (i < 6) await this.documents.setPhoto(admin, e.id, file('الصورة.png', demoPng(PALETTE[i % PALETTE.length], 96, 96, true)));
+    }
   }
 
   /**
@@ -620,4 +658,28 @@ export class HrSeed {
     });
     await approve(p.id);
   }
+}
+
+/** صورة PNG صغيرة بلون واحد (ومع دائرة فاتحة للصور الشخصية) لبيانات الجمعية التجريبية بلا ملفات خارجية */
+function demoPng([r, g, b]: [number, number, number], w: number, h: number, avatar = false): Buffer {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const head = (x - w / 2) ** 2 + (y - h * 0.38) ** 2 < (w * 0.18) ** 2;
+      const body = (x - w / 2) ** 2 + ((y - h) * 1.4) ** 2 < (w * 0.42) ** 2;
+      const light = avatar && (head || body);
+      const o = y * (w * 3 + 1) + 1 + x * 3;
+      raw[o] = light ? 255 : r; raw[o + 1] = light ? 255 : g; raw[o + 2] = light ? 255 : b;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }

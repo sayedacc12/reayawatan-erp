@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { onMounted } from 'vue';
 import CountUp from '../../../shared/CountUp.vue';
 import ReqList from './ReqList.vue';
-import { TODAY_COLOR, initials, loadTeam, team } from './team';
+import { TODAY_COLOR, loadTeam, team } from './team';
 
 onMounted(loadTeam);
 </script>
@@ -49,7 +50,7 @@ onMounted(loadTeam);
           <div class="ess-team">
             <RouterLink v-for="(m, i) in team.data.members.slice(0, 8)" :key="m.id" :to="`/me/team/${m.id}`" class="ess-member" :style="{ '--i': i, '--c': TODAY_COLOR[m.today.status] }">
               <span class="st" :title="m.today.label" />
-              <div class="head"><span class="av">{{ initials(m.fullName) }}</span><div><b>{{ m.fullName }}</b><div class="pm-muted">{{ m.jobTitle }}</div></div></div>
+              <div class="head"><EmployeePhoto :employee-id="m.id" :photo-at="m.photoAt" :name="m.fullName" :size="42" /><div><b>{{ m.fullName }}</b><div class="pm-muted">{{ m.jobTitle }}</div></div></div>
               <small class="pm-muted">{{ m.today.label }}<template v-if="m.pending"> · {{ m.pending }} طلب معلق</template></small>
             </RouterLink>
           </div>

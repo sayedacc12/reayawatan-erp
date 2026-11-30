@@ -4,6 +4,7 @@ import {
   CardActionDto, CardCreateDto, CardUpdateDto, CompetencyDto, DecisionDto, EmployeeDto, EosCalcDto, GradeDto, JobDto, LeaveDto, PlanDto, PolicyDto,
   SettingsDto, TerminateDto, UnitDto,
 } from './hr.dto';
+import { DocumentsService } from './documents.service';
 import { HrCore, today } from './hr-core.service';
 import { HR_PERMISSIONS as P } from './hr.manifest';
 import { OrgService } from './org.service';
@@ -25,6 +26,7 @@ export class HrController {
     private readonly org: OrgService,
     private readonly people: PeopleService,
     private readonly perf: PerformanceService,
+    private readonly docs: DocumentsService,
   ) {}
 
   // ---------------- اللوحة والإعدادات واللائحة ----------------
@@ -32,7 +34,17 @@ export class HrController {
   @Get('dashboard')
   @RequirePermissions(P.read)
   async dashboard(@CurrentOrgUser() actor: OrgUser) {
-    return this.people.dashboard(actor, await this.org.vacancies(actor.organizationId));
+    const d = await this.people.dashboard(actor, await this.org.vacancies(actor.organizationId));
+    // مستندات الأرشيف المنتهية أو القريبة من الانتهاء (الهوية والجواز لهما تنبيهاتهما في ملف الموظف)
+    // تُعرض لمن يدير الموظفين فقط، مثل جرس المهام، لأن الأرشيف نفسه لا يفتحه غيرهم
+    const canDocs = actor.isSuperadmin || actor.permissions.includes(P.employees);
+    const docs = (canDocs ? await this.docs.expiring(actor.organizationId) : []).map((x) => ({
+      kind: 'document', level: x.expired ? 'danger' as const : 'warning' as const, employeeId: x.employeeId, date: x.expiryDate,
+      text: x.expired ? `${x.typeName} للموظف ${x.employeeName} منتهٍ` : `${x.typeName} للموظف ${x.employeeName} ينتهي قريبًا`,
+    }));
+    const order = { danger: 0, warning: 1, info: 2 };
+    d.alerts = [...d.alerts, ...docs].sort((a, b) => order[a.level] - order[b.level] || (a.date ?? '9').localeCompare(b.date ?? '9'));
+    return d;
   }
 
   @Get('settings')

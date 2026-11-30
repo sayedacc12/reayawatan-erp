@@ -897,3 +897,53 @@ export class ContractTemplateStatusDto {
   @IsBoolean()
   isActive!: boolean;
 }
+
+// ---------------- أرشيف الموظف ----------------
+
+export class DocumentTypeDto {
+  @IsOptional() @IsString() @MaxLength(40)
+  code?: string;
+
+  @trim() @IsString({ message: 'اكتب اسم نوع المستند' }) @MinLength(2, { message: 'اكتب اسم نوع المستند' }) @MaxLength(100)
+  name!: string;
+
+  @IsBoolean()
+  hasExpiry!: boolean;
+
+  @IsOptional() @IsInt() @Min(0) @Max(365, { message: 'التنبيه قبل 365 يومًا على الأكثر' })
+  alertDays?: number;
+
+  @IsOptional() @IsBoolean()
+  required?: boolean;
+
+  @IsOptional() @IsBoolean()
+  multiple?: boolean;
+
+  @IsOptional() @IsBoolean()
+  isActive?: boolean;
+}
+
+export class DocumentTypesDto {
+  @IsArray() @ArrayMinSize(1, { message: 'أضف نوعًا واحدًا على الأقل' }) @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => DocumentTypeDto)
+  types!: DocumentTypeDto[];
+}
+
+/** حقول رفع المستند (multipart: نصوص) */
+export class EmployeeDocumentDto {
+  @IsString() @MaxLength(40)
+  typeCode!: string;
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  title?: string | null;
+
+  @Nullable() @IsDateString({}, { message: 'تاريخ الإصدار غير صحيح' })
+  issueDate?: string | null;
+
+  @Nullable() @IsDateString({}, { message: 'تاريخ الانتهاء غير صحيح' })
+  expiryDate?: string | null;
+}
+
+export class RemoveDocumentDto {
+  @trim() @IsString({ message: 'اكتب سبب الحذف' }) @MinLength(3, { message: 'اكتب سبب الحذف' }) @MaxLength(300)
+  reason!: string;
+}

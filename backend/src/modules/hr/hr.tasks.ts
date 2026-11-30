@@ -8,6 +8,7 @@ import { OpenRequest, OwnedKpi } from '../../core/tasks/tasks.registry';
 import { HrEmployee, HrJob, HrRequest } from './entities/hr.entity';
 import { REQUEST_STATUS_AR } from './self-service';
 import { HR_PERMISSIONS as P } from './hr.manifest';
+import { DocumentsService } from './documents.service';
 import { RequestsService } from './requests.service';
 import { SeparationService } from './separation.service';
 
@@ -19,6 +20,7 @@ const old = (d: Date | string, days: number) => Date.now() - new Date(d).getTime
 export class HrTasks implements OnModuleInit {
   constructor(
     private readonly registry: TasksRegistry, private readonly db: DataSource, private readonly requests: RequestsService, private readonly separations: SeparationService,
+    private readonly docs: DocumentsService,
   ) {}
 
   onModuleInit() {
@@ -149,6 +151,15 @@ export class HrTasks implements OnModuleInit {
     }
     // إخلاء الطرف ونهاية الخدمة: بنود تنتظر مسؤولها، وبيانات مستحقات للإعداد أو الاعتماد أو الصرف
     out.push(...(await this.separations.pendingFor(u)));
+    // مستندات أرشيف الموظفين المنتهية أو القريبة من الانتهاء
+    if (this.can(u, P.employees)) {
+      for (const x of await this.docs.expiring(org)) {
+        out.push({
+          id: `doc:${x.id}`, group: 'مستندات الموظفين', link: `/hr/employees/${x.employeeId}?tab=archive`, at: x.expiryDate, urgent: x.expired,
+          title: `${x.expired ? 'انتهى' : 'ينتهي قريبًا'}: ${x.typeName} للموظف ${x.employeeName}`, subtitle: `${x.title ? `${x.title} · ` : ''}تاريخ الانتهاء ${x.expiryDate}`,
+        });
+      }
+    }
     return out;
   }
 }

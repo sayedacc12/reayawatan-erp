@@ -4,7 +4,7 @@ import type { ReqRow } from './ess';
 
 export interface Member {
   id: string; employeeNo: number; fullName: string; gender: string; jobTitle: string; unitName: string; direct: boolean; managerName: string | null;
-  today: { status: string; label: string }; pending: number; hireDate: string;
+  today: { status: string; label: string }; pending: number; hireDate: string; photoAt?: string | null;
 }
 export interface TeamData {
   position: { fullName: string; jobTitle: string; unitName: string; managedUnits: string[]; managerName: string | null };
