@@ -22,8 +22,8 @@ export type ContractType = (typeof CONTRACT_TYPES)[number];
 /** نوع العلاقة: موظف على الرواتب، أو متعاون بعقد تعاون (كشف مستقل، بلا تأمينات، وحساب مصروف استشارات) */
 export const EMPLOYMENT_KINDS = ['staff', 'contractor'] as const;
 export type EmploymentKind = (typeof EMPLOYMENT_KINDS)[number];
-/** أساس أجر المتعاون: مبلغ شهري ثابت، أو باليوم، أو بالساعة، أو بالمهمة */
-export const PAY_BASES = ['monthly', 'daily', 'hourly', 'task'] as const;
+/** أساس أجر المتعاون: مبلغ شهري ثابت، أو باليوم، أو بالساعة، أو بالمهمة، أو متطوع بلا أجر (لا يدخل كشف المتعاونين) */
+export const PAY_BASES = ['monthly', 'daily', 'hourly', 'task', 'volunteer'] as const;
 export type PayBasis = (typeof PAY_BASES)[number];
 export const QIWA_STATUSES = ['documented', 'pending', 'not_documented'] as const;
 export type QiwaStatus = (typeof QIWA_STATUSES)[number];
@@ -102,6 +102,16 @@ export interface AttendanceConfig {
 }
 export interface AttendanceSite { id: string; name: string; lat: number; lng: number; radius: number }
 
+/**
+ * نوع مستند في أرشيف الموظف. hasExpiry: له تاريخ انتهاء يُنبَّه قبله بـ alertDays يومًا.
+ * multiple: يقبل أكثر من ملف ساري (مثل الشهادات)، وإلا فالملف الجديد يحل محل السابق ويبقى السابق في السجل.
+ * sync: يحدّث تاريخ انتهاء الهوية أو الجواز في ملف الموظف (فتعمل تنبيهاتهما القائمة).
+ */
+export interface DocumentType {
+  code: string; name: string; hasExpiry: boolean; alertDays: number; required: boolean; multiple: boolean; isActive: boolean;
+  sync: 'id' | 'passport' | null;
+}
+
 /** إعدادات الموارد البشرية لكل جمعية: مستويات الهيكل والترقيم */
 @Entity('hr_settings')
 export class HrSettings {
@@ -133,6 +143,14 @@ export class HrSettings {
   /** إعدادات خطط التطوير والتدريب: مراحل الاعتماد وأنواع الأنشطة التطويرية */
   @Column({ name: 'development_config', type: 'jsonb', default: () => `'{}'` })
   developmentConfig!: Partial<DevelopmentConfig>;
+
+  /** أنواع مستندات أرشيف الموظف (الهوية، العقد الموقع، الشهادات...) وهل لها تاريخ انتهاء ومتى يُنبَّه قبله */
+  @Column({ name: 'document_types', type: 'jsonb', nullable: true })
+  documentTypes!: DocumentType[] | null;
+
+  /** سجل تعديل أنواع المستندات: من عدّل ومتى، والأنواع قبل التعديل وبعده (آخر 30 تعديلًا) */
+  @Column({ name: 'document_types_log', type: 'jsonb', nullable: true })
+  documentTypesLog!: { at: string; by: string; byName: string; before: DocumentType[]; after: DocumentType[] }[] | null;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
@@ -551,6 +569,16 @@ export class HrEmployee {
   @Column({ name: 'passport_expiry', type: 'date', nullable: true })
   passportExpiry!: string | null;
 
+  /** الصورة الشخصية: مفتاح الملف ونوعه ووقت رفعها (يُستخدم لتحديث الصورة المخزنة في المتصفح) */
+  @Column({ name: 'photo_key', type: 'varchar', length: 200, nullable: true, select: false })
+  photoKey!: string | null;
+
+  @Column({ name: 'photo_mime', type: 'varchar', length: 40, nullable: true })
+  photoMime!: string | null;
+
+  @Column({ name: 'photo_at', type: 'timestamptz', nullable: true })
+  photoAt!: Date | null;
+
   // ---- الإجازات ----
   /** الأرصدة الافتتاحية عند بدء استخدام النظام: { annual: 12 } */
   @Column({ name: 'leave_opening', type: 'jsonb', default: () => `'{}'` })
@@ -746,6 +774,9 @@ export class HrAllowanceType {
  * فئة تحميل المصروف: مجموعة حسابات مصروف لبنود الراتب (والمفتاح gosi لحصة الشركة في التأمينات).
  * تُختار في الوصف الوظيفي، فموظفو الإدارة يُحمَّلون على المصاريف الإدارية وموظفو الأنشطة على مصاريف البرامج.
  */
+export interface ExpenseProfileSnapshot { name: string; accounts: Record<string, string>; analyticAccountId: string | null; isDefault: boolean }
+export interface ExpenseProfileChange { at: string; actorId: string; actorName: string; action: 'create' | 'update'; before: ExpenseProfileSnapshot | null; after: ExpenseProfileSnapshot }
+
 @Entity('hr_expense_profiles')
 @Index('UQ_hr_expense_profiles_name', ['organizationId', 'name'], { unique: true })
 export class HrExpenseProfile {
@@ -764,6 +795,14 @@ export class HrExpenseProfile {
   /** رمز البند ← حساب المصروف */
   @Column({ type: 'jsonb', default: () => `'{}'` })
   accounts!: Record<string, string>;
+
+  /** الحساب التحليلي لنوع المصروف من النظام المالي؛ إن لم يُحدد يُستخدم الحساب التحليلي للوحدة */
+  @Column({ name: 'analytic_account_id', type: 'uuid', nullable: true })
+  analyticAccountId!: string | null;
+
+  /** سجل التعديلات: من عدّل ومتى، والحسابات قبل التعديل وبعده */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: ExpenseProfileChange[];
 
   /** الفئة الافتراضية للوظائف التي لم تُحدد لها فئة */
   @Column({ name: 'is_default', default: false })
@@ -1506,8 +1545,190 @@ export class HrSeparation {
   updatedAt!: Date;
 }
 
+/**
+ * نموذج عقد: بنود بعناوين ونصوص فيها متغيرات مثل {{اسم الموظف}} تُعبّأ من ملف الموظف والشركة واللائحة عند الطباعة.
+ * يأتي لكل شركة نموذجان جاهزان (عقد العمل الموحد على هيكل منصة قوى، وعقد المتعاون) تعدّلهما وتضيف غيرهما.
+ * kind: لمن يصلح النموذج (staff موظف نظامي، contractor متعاون). officialKey: النص الرسمي الذي بُني منه (للاسترجاع).
+ */
+export const CONTRACT_TEMPLATE_KINDS = ['staff', 'contractor'] as const;
+export type ContractTemplateKind = (typeof CONTRACT_TEMPLATE_KINDS)[number];
+export interface ContractClause { id: string; title: string; body: string }
+export interface ContractTemplateSnapshot {
+  name: string; kind: ContractTemplateKind; description: string | null; clauses: ContractClause[];
+  signatoryName: string | null; signatoryTitle: string | null; city: string | null; isDefault: boolean; isActive: boolean;
+}
+export interface ContractTemplateChange {
+  at: string; actorId: string; actorName: string;
+  action: 'create' | 'update' | 'restore' | 'archive' | 'activate';
+  version: number; before: ContractTemplateSnapshot | null;
+}
+
+@Entity('hr_contract_templates')
+@Index('UQ_hr_contract_templates_name', ['organizationId', 'name'], { unique: true })
+export class HrContractTemplate {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ length: 150 })
+  name!: string;
+
+  @Column({ type: 'varchar', length: 12 })
+  kind!: ContractTemplateKind;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  description!: string | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  clauses!: ContractClause[];
+
+  /** من يوقّع عن الشركة وصفته، ومدينة تحرير العقد */
+  @Column({ name: 'signatory_name', type: 'varchar', length: 200, nullable: true })
+  signatoryName!: string | null;
+
+  @Column({ name: 'signatory_title', type: 'varchar', length: 200, nullable: true })
+  signatoryTitle!: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  city!: string | null;
+
+  @Column({ name: 'official_key', type: 'varchar', length: 30, nullable: true })
+  officialKey!: string | null;
+
+  /** النموذج المقترح أولًا لهذا النوع عند طباعة عقد موظف */
+  @Column({ name: 'is_default', default: false })
+  isDefault!: boolean;
+
+  @Column({ name: 'is_active', default: true })
+  isActive!: boolean;
+
+  @Column({ type: 'int', default: 1 })
+  version!: number;
+
+  /** سجل التعديلات: من عدّل ومتى، والنموذج قبل التعديل */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: ContractTemplateChange[];
+
+  @Column({ name: 'updated_by_name', type: 'varchar', length: 200, nullable: true })
+  updatedByName!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/**
+ * مستند في أرشيف الموظف: صورة الهوية، العقد الموقع، الشهادات، السيرة الذاتية، وأي نوع تضيفه الشركة.
+ * لا يُحذف نهائيًا: الحذف يحتاج سببًا ويبقى في السجل، والمستند البديل يحل محل السابق (status replaced).
+ */
+export type EmployeeDocStatus = 'active' | 'replaced' | 'deleted';
+
+@Entity('hr_employee_documents')
+@Index('IX_hr_employee_documents_emp', ['organizationId', 'employeeId'])
+export class HrEmployeeDocument {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'employee_id', type: 'uuid' })
+  employeeId!: string;
+
+  @Column({ name: 'type_code', type: 'varchar', length: 40 })
+  typeCode!: string;
+
+  /** وصف اختياري مثل: بكالوريوس خدمة اجتماعية */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  title!: string | null;
+
+  @Column({ name: 'file_key', type: 'varchar', length: 200, select: false })
+  fileKey!: string;
+
+  @Column({ name: 'file_name', type: 'varchar', length: 200 })
+  fileName!: string;
+
+  @Column({ type: 'varchar', length: 40 })
+  mime!: string;
+
+  @Column({ type: 'int' })
+  size!: number;
+
+  @Column({ name: 'issue_date', type: 'date', nullable: true })
+  issueDate!: string | null;
+
+  @Column({ name: 'expiry_date', type: 'date', nullable: true })
+  expiryDate!: string | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'active' })
+  status!: EmployeeDocStatus;
+
+  @Column({ name: 'uploaded_by_name', type: 'varchar', length: 200 })
+  uploadedByName!: string;
+
+  @Column({ name: 'uploaded_by', type: 'uuid', nullable: true })
+  uploadedBy!: string | null;
+
+  @Column({ name: 'removed_by', type: 'uuid', nullable: true })
+  removedBy!: string | null;
+
+  @Column({ name: 'removed_by_name', type: 'varchar', length: 200, nullable: true })
+  removedByName!: string | null;
+
+  @Column({ name: 'removed_at', type: 'timestamptz', nullable: true })
+  removedAt!: Date | null;
+
+  @Column({ name: 'remove_reason', type: 'varchar', length: 300, nullable: true })
+  removeReason!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/** سجل استيراد الموظفين من Excel: من استورد ومتى، وأي ملف، ومن أُضيف، وأي حسابات دخول رُبطت */
+@Entity('hr_employee_imports')
+@Index('IDX_hr_employee_imports_org', ['organizationId', 'createdAt'])
+export class HrEmployeeImport {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'file_name', type: 'varchar', length: 250 })
+  fileName!: string;
+
+  /** بصمة SHA-256 للملف المرفوع */
+  @Column({ name: 'file_sha256', type: 'varchar', length: 64 })
+  fileSha256!: string;
+
+  @Column({ name: 'created_by_id', type: 'uuid' })
+  createdById!: string;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @Column({ name: 'employee_ids', type: 'jsonb', default: () => `'[]'` })
+  employeeIds!: string[];
+
+  /** الموظفون المتخطون لأن أرقام هوياتهم مسجلة مسبقًا (رقم الصف فقط) */
+  @Column({ name: 'skipped_rows', type: 'jsonb', default: () => `'[]'` })
+  skippedRows!: number[];
+
+  /** ربط حسابات الدخول: الموظف وحسابه */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  links!: { employeeId: string; userId: string }[];
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
 export const HR_ENTITIES = [
-  HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
-  HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun,
+  HrEmployeeDocument, HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
+  HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun, HrEmployeeImport,
   HrSettings, HrPolicyVersion, HrUnit, HrGrade, HrCompetency, HrJob, HrStaffingPlan, HrEmployee, HrLeaveRequest, HrPerformanceCard,
 ];

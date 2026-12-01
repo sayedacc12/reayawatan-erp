@@ -14,10 +14,14 @@ const busy = ref(false);
 const otp = ref('');
 const resetOpen = ref(false);
 const resetReason = ref('');
+const mon = ref<any>(null);
+const sendOpen = ref<'on' | 'off' | null>(null);
+const sendReason = ref('');
 
 async function load() {
   try {
     st.value = await api('/billing/zatca');
+    mon.value = st.value.stage === 'production' || st.value.sending ? await api('/billing/zatca/monitor') : null;
   } catch (e) {
     toast.error((e as Error).message);
   }
@@ -31,6 +35,7 @@ const steps = computed(() => {
     { n: 1, title: 'رمز التحقق وشهادة الامتثال', text: 'يولّد النظام مفتاح الشركة وطلب الشهادة، ويرسله للمنصة مع رمز التحقق.', done: at >= 1 },
     { n: 2, title: 'فحوص الامتثال', text: 'ستة مستندات تجريبية موقّعة: فاتورة وإشعار دائن ومدين، للضريبية والمبسطة.', done: at >= 2 },
     { n: 3, title: 'شهادة الإنتاج', text: 'بعدها يوقّع النظام كل فاتورة ضريبية عند إصدارها.', done: at >= 3 },
+    { n: 4, title: 'تفعيل الإرسال للمنصة', text: 'الفاتورة الضريبية لا تصدر إلا بعد قبول المنصة، والمبسطة تُرسل تلقائيًا خلال 24 ساعة.', done: !!st.value?.sending },
   ];
 });
 
@@ -54,6 +59,35 @@ async function onboard() {
   } catch (e) {
     toast.error((e as Error).message);
     await load();
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function setSending() {
+  busy.value = true;
+  try {
+    st.value = await api('/billing/zatca/sending', { method: 'PUT', json: { on: sendOpen.value === 'on', reason: sendReason.value } });
+    toast.success(sendOpen.value === 'on' ? 'فُعّل إرسال المستندات للمنصة' : 'أُوقف إرسال المستندات للمنصة');
+    sendOpen.value = null;
+    sendReason.value = '';
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function sendNow() {
+  busy.value = true;
+  try {
+    const r = await api<any>('/billing/zatca/send-pending', { method: 'POST' });
+    mon.value = r.monitor;
+    const n = Object.values(r.result as Record<string, number>).reduce((t, x) => t + x, 0);
+    toast.success(n ? `أُرسل ${n} مستند` : 'لا توجد مستندات معلقة يحين إرسالها');
+  } catch (e) {
+    toast.error((e as Error).message);
   } finally {
     busy.value = false;
   }
@@ -113,7 +147,13 @@ async function reset() {
         <div v-else-if="st.stage !== 'production'" style="margin-top: 10px">
           <button class="btn btn-primary" :disabled="busy" @click="onboard">{{ busy ? 'جارٍ…' : 'إكمال الخطوات المتبقية' }}</button>
         </div>
-        <div v-if="st.stage !== 'none'" style="margin-top: 12px">
+        <div v-if="st.canSend" style="margin-top: 10px">
+          <button class="btn btn-primary" :disabled="busy" @click="sendOpen = 'on'">تفعيل إرسال المستندات للمنصة</button>
+        </div>
+        <div v-if="st.sending" style="margin-top: 10px">
+          <button class="btn" :disabled="busy" @click="sendOpen = 'off'">إيقاف الإرسال</button>
+        </div>
+        <div v-if="st.stage !== 'none' && !st.sending" style="margin-top: 12px">
           <button class="btn" :disabled="busy" @click="resetOpen = true">إلغاء الربط والبدء من جديد</button>
         </div>
       </section>
@@ -125,8 +165,27 @@ async function reset() {
           <div v-if="st.certificate"><dt>الشهادة</dt><dd>{{ st.certificate.kind === 'production' ? 'شهادة الإنتاج' : 'شهادة الامتثال' }} · تنتهي {{ fmtDate(st.certificate.validTo) }}<small class="pm-muted" style="display: block" dir="ltr">{{ st.certificate.issuer }}</small></dd></div>
           <div v-if="st.egsSerial"><dt>وحدة الإصدار</dt><dd class="pc-code" dir="ltr" style="font-size: .74rem">{{ st.egsSerial }}</dd></div>
           <div><dt>المستندات الموقّعة</dt><dd>{{ st.signed }}</dd></div>
-          <div><dt>إرسال المستندات للمنصة</dt><dd>يُفعّل في المرحلة القادمة (التخليص والإبلاغ)</dd></div>
+          <div><dt>إرسال المستندات للمنصة</dt><dd>{{ st.sending ? 'مفعّل' : 'غير مفعّل' }}</dd></div>
         </dl>
+      </section>
+
+      <section v-if="mon" class="card pm-panel">
+        <h2>متابعة الإرسال</h2>
+        <div v-if="mon.overdue" class="alert alert-error">{{ mon.overdue }} مستند مبسط لم يُبلّغ عنه خلال 24 ساعة من إصداره.</div>
+        <dl class="pc-dl">
+          <div v-for="(l, k) in mon.labels" :key="k"><dt>{{ l }}</dt><dd class="pc-num">{{ mon.counts[k] }}</dd></div>
+          <div><dt>عليها تحذيرات</dt><dd class="pc-num">{{ mon.warned }}</dd></div>
+        </dl>
+        <button class="btn" style="margin-top: 8px" :disabled="busy || !mon.counts.pending" @click="sendNow">إرسال المعلق الآن</button>
+        <ul v-if="mon.problems.length" class="pc-log" style="margin-top: 10px">
+          <li v-for="p in mon.problems" :key="p.id"><span>
+            <RouterLink class="pm-link" :to="`/billing/invoices/${p.id}`">{{ p.kindLabel }} {{ p.code }}</RouterLink> · {{ p.buyer ?? 'عميل نقدي' }}
+            <b :style="{ color: p.zatcaStatus === 'rejected' || p.overdue ? '#b91c1c' : 'inherit' }">{{ p.statusLabel }}{{ p.overdue ? ' (تجاوز 24 ساعة)' : '' }}</b>
+            <small class="pm-muted"> {{ fmtDateTime(p.issuedAt) }}<template v-if="p.attempts"> · {{ p.attempts }} محاولة</template></small>
+            <div v-for="(m, i) in [...(p.response?.errors ?? []), ...(p.response?.warnings ?? [])]" :key="i" class="pm-muted" style="font-size: .78rem" dir="auto">{{ m }}</div>
+          </span></li>
+        </ul>
+        <p class="pm-muted" style="font-size: .8rem; margin-top: 8px">المستند الذي ترفضه المنصة بعد إصداره يُصحَّح بإشعار دائن عليه، ثم مستند جديد بالبيانات الصحيحة.</p>
       </section>
 
       <section v-if="st.checks.length" class="card pm-panel">
@@ -144,6 +203,16 @@ async function reset() {
           <li v-for="(x, i) in st.log" :key="i"><span><b>{{ x.action }}</b> · {{ x.byName }} <small class="pm-muted">{{ fmtDateTime(x.at) }}</small><div v-if="x.note" class="pm-muted" style="font-size: .78rem">{{ x.note }}</div></span></li>
         </ul>
       </section>
+    </div>
+
+    <div v-if="sendOpen" class="modal-backdrop" @click.self="sendOpen = null">
+      <form class="card modal" style="max-width: 520px" @submit.prevent="setSending">
+        <h2>{{ sendOpen === 'on' ? 'تفعيل إرسال المستندات للمنصة' : 'إيقاف إرسال المستندات للمنصة' }}</h2>
+        <p v-if="sendOpen === 'on'" class="pm-muted" style="font-size: .86rem">بعد التفعيل لا تصدر الفاتورة الضريبية إلا بعد قبول منصة «فاتورة» لها، وتُرسل المبسطة تلقائيًا. ويكون تاريخ الإصدار هو اليوم. والمستندات الموقّعة سابقًا بالبيئة نفسها تُرسل أيضًا.</p>
+        <p v-else class="pm-muted" style="font-size: .86rem">بعد الإيقاف تصدر الفواتير موقّعة دون إرسال، ويستمر إرسال ما في الطابور. في بيئة الإنتاج يبقى الإرسال التزامًا نظاميًا على الشركة.</p>
+        <label class="field"><span>السبب</span><input v-model="sendReason" class="input" required minlength="3" maxlength="500" /></label>
+        <div class="modal-actions"><button class="btn btn-primary" :disabled="busy">تأكيد</button><button type="button" class="btn" @click="sendOpen = null">رجوع</button></div>
+      </form>
     </div>
 
     <div v-if="resetOpen" class="modal-backdrop" @click.self="resetOpen = false">

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
+import EmployeeArchive from '../components/EmployeeArchive.vue';
 import EmployeeForm from '../components/EmployeeForm.vue';
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { P, STATUS_COLOR, fmtDate, hijri, num, sar, todayStr } from '../lib';
 import '../../../shared/module.css';
 import '../hr.css';
@@ -15,7 +17,8 @@ const toast = useToast();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const e = ref<any>(null);
 const error = ref('');
-const tab = ref<'info' | 'salary' | 'leaves' | 'eos'>('info');
+const route = useRoute();
+const tab = ref<'info' | 'salary' | 'leaves' | 'eos' | 'archive'>(route.query.tab === 'archive' ? 'archive' : 'info');
 const editing = ref(false);
 async function load() {
   try {
@@ -55,6 +58,31 @@ async function terminate() {
   }
 }
 const ACCRUAL: Record<string, string> = { monthly: 'تستحق شهريًا', yearly: 'رصيد سنوي', per_request: 'لكل مناسبة', once: 'مرة واحدة' };
+/** رفع الصورة الشخصية أو حذفها (JPG أو PNG أو WEBP حتى 2 ميجابايت) */
+const photoInput = ref<HTMLInputElement | null>(null);
+async function uploadPhoto(ev: Event) {
+  const f = (ev.target as HTMLInputElement).files?.[0];
+  (ev.target as HTMLInputElement).value = '';
+  if (!f) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', f);
+    const r = await api<{ photoAt: string }>(`/hr/employees/${props.id}/photo`, { method: 'POST', body: fd });
+    e.value.photoAt = r.photoAt;
+    toast.success('حُفظت الصورة');
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
+async function removePhoto() {
+  if (!confirm('حذف صورة الموظف؟')) return;
+  try {
+    await api(`/hr/employees/${props.id}/photo`, { method: 'DELETE' });
+    e.value.photoAt = null;
+  } catch (err) {
+    toast.error((err as Error).message);
+  }
+}
 const span = (s: { years: number; months: number; days: number }) => `${s.years} سنة و${s.months} شهر و${s.days} يوم`;
 </script>
 
@@ -63,12 +91,25 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
     <section class="pm-hero hr-hero">
       <div>
         <p class="pm-kicker">ملف الموظف رقم {{ e.employeeNo }} · {{ e.unitName }}</p>
+        <div class="emp-head">
+          <div class="emp-photo-box">
+            <EmployeePhoto :employee-id="e.id" :photo-at="e.photoAt" :name="e.fullName" :size="84" radius="22px" />
+            <div v-if="session.can(P.employees)" class="emp-photo-actions">
+              <button type="button" class="btn btn-sm" @click="photoInput?.click()">{{ e.photoAt ? 'تغيير الصورة' : 'إضافة صورة' }}</button>
+              <button v-if="e.photoAt" type="button" class="btn btn-sm" title="حذف الصورة" @click="removePhoto">✕</button>
+              <input ref="photoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="uploadPhoto" />
+            </div>
+          </div>
+          <div>
         <h1>{{ e.fullName }} <span v-if="e.employmentKind === 'contractor'" class="pm-tag hr-tag-contractor" style="font-size: .9rem; vertical-align: middle">متعاون</span></h1>
         <p class="pm-sub">{{ e.jobTitle }}{{ e.gradeName ? ` · المرتبة ${e.gradeName} الدرجة ${e.step}` : '' }} · في الخدمة منذ {{ span(e.service) }}</p>
+          </div>
+        </div>
       </div>
       <div class="pm-actions">
         <span class="pm-pill" :style="{ '--c': STATUS_COLOR[e.status], background: 'rgba(255,255,255,.9)' }">{{ e.status === 'active' ? 'على رأس العمل' : `انتهت خدمته: ${e.terminationLabel}` }}</span>
         <button v-if="e.status === 'active' && session.can(P.employees)" class="btn hr-glow" @click="editing = true">تعديل البيانات</button>
+        <RouterLink v-if="session.can(P.employees) && session.can(P.salaries)" :to="`/hr/employees/${e.id}/contract`" class="btn hr-ghost">📄 عقد العمل</RouterLink>
         <button v-if="e.status === 'active' && session.can(P.separations)" class="btn hr-ghost" @click="openTerminate">إنهاء الخدمة وإخلاء الطرف</button>
       </div>
     </section>
@@ -77,6 +118,7 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
       <button v-if="e.breakdown" :class="['hr-tab', { on: tab === 'salary' }]" @click="tab = 'salary'">تفصيل الراتب والتأمينات</button>
       <button :class="['hr-tab', { on: tab === 'leaves' }]" @click="tab = 'leaves'">أرصدة الإجازات</button>
       <button v-if="e.eos" :class="['hr-tab', { on: tab === 'eos' }]" @click="tab = 'eos'">نهاية الخدمة</button>
+      <button v-if="session.can(P.employees)" :class="['hr-tab', { on: tab === 'archive' }]" @click="tab = 'archive'">أرشيف المستندات</button>
     </div>
 
     <Transition name="page" mode="out-in">
@@ -95,7 +137,7 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
               <span v-for="r in e.roles" :key="r.kind + r.name" class="pm-tag" :title="r.note ?? ''">{{ r.kind === 'assignment' ? 'تكليف: ' : '' }}{{ r.name }}<template v-if="r.kind === 'assignment'"> ({{ r.endDate ? `حتى ${r.endDate}` : 'مفتوح' }})</template></span>
             </dd></div>
             <div><dt>المدير المباشر</dt><dd>{{ e.managerName ?? '—' }}</dd></div>
-            <div v-if="e.employmentKind === 'contractor'"><dt>أتعاب التعاون</dt><dd>{{ ({ monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة' } as Record<string, string>)[e.payBasis] }}<template v-if="e.payRate !== null"> · {{ sar(e.payRate) }}</template></dd></div>
+            <div v-if="e.employmentKind === 'contractor'"><dt>أتعاب التعاون</dt><dd>{{ ({ monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة', volunteer: 'متطوع بلا أجر' } as Record<string, string>)[e.payBasis] }}<template v-if="e.payRate !== null"> · {{ sar(e.payRate) }}</template></dd></div>
             <div v-else><dt>رقم التأمينات</dt><dd class="hr-code">{{ e.gosiNumber ?? '—' }}</dd></div>
             <div><dt>رقم البصمة</dt><dd><span class="hr-code">{{ e.attendanceCode || e.employeeNo }}</span><span v-if="e.attendanceExempt" class="pm-tag">معفى من البصمة</span><span v-else-if="e.mobileAttendance" class="pm-tag">يسجل من الجوال</span></dd></div>
             <div><dt>انتهاء {{ e.isSaudi ? 'الهوية' : 'الإقامة' }}</dt><dd>{{ fmtDate(e.idExpiry) }}<span class="hr-hijri">{{ hijri(e.idExpiry) }}</span></dd></div>
@@ -205,6 +247,7 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
           <RouterLink to="/hr/eos" class="btn btn-sm" style="margin-top: 10px">حاسبة نهاية الخدمة</RouterLink>
         </section>
       </div>
+      <EmployeeArchive v-else-if="tab === 'archive'" key="a" :employee-id="e.id" />
     </Transition>
 
     <EmployeeForm v-if="editing" :employee="e" @close="editing = false" @saved="editing = false; load()" />
@@ -230,3 +273,11 @@ const span = (s: { years: number; months: number; days: number }) => `${s.years}
   </div>
   <div v-else-if="error" class="alert alert-error">{{ error }}</div>
 </template>
+
+<style scoped>
+.emp-head { display: flex; gap: 18px; align-items: center; }
+.emp-photo-box { display: grid; justify-items: center; gap: 6px; }
+.emp-photo-actions { display: flex; gap: 4px; }
+.emp-photo-actions .btn { padding: 2px 8px; font-size: .75rem; background: rgba(255,255,255,.9); color: #0f172a; }
+@media (max-width: 600px) { .emp-head { flex-direction: column; align-items: flex-start; } }
+</style>

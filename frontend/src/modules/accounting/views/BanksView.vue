@@ -77,6 +77,7 @@ const ledger = (c: CashAccount) => c.glAccount && router.push({ path: '/accounti
         <p class="gl"><span class="ac-code">{{ c.glAccount?.code }}</span> {{ c.glAccount?.name }}</p>
         <div class="acts">
           <button v-if="session.can(P.reports)" class="btn btn-sm" @click="ledger(c)">كشف الحساب</button>
+          <RouterLink v-if="c.kind === 'bank' && (session.can(P.bankRecPrepare) || session.can(P.bankRecApprove))" class="btn btn-sm" to="/accounting/bank-recs">التسويات</RouterLink>
           <button v-if="session.can(P.banks)" class="btn btn-sm" @click="openEdit(c)">تعديل</button>
         </div>
       </div>

@@ -2,6 +2,7 @@ import {
   Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { AuthUser, CurrentOrgUser, CurrentUser, OrgUser, RequirePermissions } from '../auth/decorators';
@@ -9,11 +10,12 @@ import { CORE_PERMISSIONS } from '../core.manifest';
 import { SupportDeskService } from './support-desk.service';
 import { SUPPORT_PERMISSIONS } from './support.manifest';
 import { MAX_UPLOAD_BYTES } from '../files/file-store.service';
-import { NoteDto } from '../subscriptions/subscriptions.dto';
+import { NoteDto, ResetPasswordDto } from '../subscriptions/subscriptions.dto';
 import {
   CloseDto, CreateMemberDto, CreateTaskDto, CreateTicketDto, EscalateDto, LogHoursDto, MessageDto, SlaDto, UpdateMemberDto, UpdateTaskDto, UpdateTicketDto,
 } from './support.dto';
 import { SupportService } from './support.service';
+import { EmailTempPasswordDto } from '../users/users.dto';
 
 const attachment = () =>
   UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }));
@@ -178,14 +180,28 @@ export class SupportDeskController {
 
   @Post('team')
   @RequirePermissions(SUPPORT_PERMISSIONS.manage)
-  addMember(@Body() dto: CreateMemberDto) {
-    return this.desk.createMember(dto);
+  addMember(@CurrentUser() actor: AuthUser, @Body() dto: CreateMemberDto) {
+    return this.desk.createMember(actor, dto);
+  }
+
+  @Post('team/:id/temp-password')
+  @RequirePermissions(SUPPORT_PERMISSIONS.manage)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  memberTempPassword(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
+    return this.desk.memberTempPassword(actor, id, dto?.sendEmail);
   }
 
   @Patch('team/:id')
   @RequirePermissions(SUPPORT_PERMISSIONS.manage)
   updateMember(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMemberDto) {
     return this.desk.updateMember(actor, id, dto);
+  }
+
+  @Post('team/:id/temp-password/email')
+  @RequirePermissions(SUPPORT_PERMISSIONS.manage)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  memberEmailTemp(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
+    return this.desk.memberEmailTemp(actor, id, dto.password);
   }
 
   @Get('performance')

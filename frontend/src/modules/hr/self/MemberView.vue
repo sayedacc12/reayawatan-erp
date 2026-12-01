@@ -1,13 +1,13 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { onMounted, ref } from 'vue';
 import { api } from '../../../api';
 import { fmtDate, num } from '../lib';
 import { DAY_AR, DAY_COLOR, type ReqRow } from './ess';
 import ReqList from './ReqList.vue';
-import { initials } from './team';
 
 interface MemberData {
-  employee: { fullName: string; employeeNo: number; jobTitle: string; unitName: string; gradeName: string | null; managerName: string | null; hireDate: string; nationality: string; contractTypeLabel: string; email: string | null; phone: string | null };
+  employee: { id: string; photoAt?: string | null; fullName: string; employeeNo: number; jobTitle: string; unitName: string; gradeName: string | null; managerName: string | null; hireDate: string; nationality: string; contractTypeLabel: string; email: string | null; phone: string | null };
   service: { years: number; months: number; days: number; hireDate: string };
   balances: { code: string; name: string; entitlement: number | null; taken: number; pending: number; available: number | null }[];
   attendance: { enabled: boolean; tracked: boolean; totals: { workDays: number; presentDays: number; absentDays: number; lateMinutes: number }; recent: { date: string; status: string; checkIn: string | null; late: number }[] };
@@ -35,7 +35,7 @@ onMounted(async () => {
       <section class="ess-hero ess-hero-mgr">
         <div class="ess-hero-top">
           <div style="display: flex; gap: 14px; align-items: center">
-            <span class="ess-avatar" style="width: 58px; height: 58px; font-size: 1.1rem">{{ initials(m.employee.fullName) }}</span>
+            <EmployeePhoto :employee-id="m.employee.id" :photo-at="m.employee.photoAt" :name="m.employee.fullName" :size="58" />
             <div>
               <p class="ess-kicker">عضو في فريقك · الرقم {{ m.employee.employeeNo }}</p>
               <h1>{{ m.employee.fullName }}</h1>

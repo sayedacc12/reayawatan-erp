@@ -1,6 +1,8 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { OrgUser } from '../../core/auth/decorators';
-import { PendingTask, TasksRegistry } from '../../core/tasks/tasks.registry';
+import { OpenRequest, PendingTask, TasksRegistry } from '../../core/tasks/tasks.registry';
+import { REQUEST_STATUS } from './entities/sourcing.entity';
+import { ISSUE_REQUEST_STATUS } from './entities/stock.entity';
 import { PROCUREMENT_PERMISSIONS as P } from './procurement.manifest';
 import { SuppliersService } from './suppliers.service';
 import { DataSource } from 'typeorm';
@@ -23,6 +25,34 @@ export class ProcurementTasks implements OnModuleInit {
 
   onModuleInit() {
     this.registry.register({ module: 'procurement', name: 'المشتريات والمستودعات', color: '#b45309', collect: (u) => this.collect(u) });
+    this.registry.registerWorkload({ module: 'procurement', name: 'المشتريات والمستودعات', color: '#b45309', requests: (u) => this.openRequests(u) });
+  }
+
+  /** طلبات الشراء وطلبات الصرف من المستودع التي قدّمها المستخدم ولم تكتمل بعد */
+  async openRequests(u: OrgUser): Promise<OpenRequest[]> {
+    const org = u.organizationId;
+    const [prs, isrs]: [
+      { id: string; request_no: number; title: string; status: keyof typeof REQUEST_STATUS; estimated_total: string; created_at: Date }[],
+      { id: string; request_no: number; purpose: string; status: keyof typeof ISSUE_REQUEST_STATUS; created_at: Date }[],
+    ] = await Promise.all([
+      this.db.query(`SELECT id, request_no, title, status, estimated_total, created_at FROM pr_requests
+        WHERE organization_id = $1 AND requested_by_id = $2 AND status IN ('draft','submitted','returned','approved','sourcing','ordered') ORDER BY created_at DESC LIMIT 100`, [org, u.id]),
+      this.db.query(`SELECT id, request_no, purpose, status, created_at FROM pr_issue_requests
+        WHERE organization_id = $1 AND requested_by_id = $2 AND status IN ('draft','submitted','returned','approved','partial') ORDER BY created_at DESC LIMIT 100`, [org, u.id]),
+    ]);
+    return [
+      ...prs.map((r) => ({
+        id: `pr:${r.id}`, title: `طلب شراء: ${r.title}`, subtitle: `${requestCode(r.request_no)} · تقديري ${Number(r.estimated_total).toLocaleString('en-US')} ر.س`,
+        status: REQUEST_STATUS[r.status] ?? r.status, link: `/procurement/requests/${r.id}`, at: r.created_at, group: 'طلبات الشراء', returned: r.status === 'returned',
+        // نفس من يرى كل طلبات الشراء في شاشتها
+        viewAny: [P.approveRequests, P.sourcing, P.approveOrders, P.approveOrdersHigh, P.reports],
+      })),
+      ...isrs.map((r) => ({
+        id: `isr:${r.id}`, title: `طلب صرف من المستودع: ${r.purpose}`, subtitle: issueRequestCode(r.request_no),
+        status: ISSUE_REQUEST_STATUS[r.status] ?? r.status, link: `/procurement/issue-requests/${r.id}`, at: r.created_at, group: 'طلبات الصرف', returned: r.status === 'returned',
+        viewAny: [P.issueApprove, P.stockOperate],
+      })),
+    ];
   }
 
   async collect(u: OrgUser): Promise<PendingTask[]> {

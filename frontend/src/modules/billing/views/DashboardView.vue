@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
-import { BL, DOC_COLOR, fmtDate, sar } from '../lib';
+import { AGING_COLOR, BL, COLLECT_VIEW, DOC_COLOR, fmtDate, sar } from '../lib';
 import '../../../shared/module.css';
 import '../../procurement/procurement.css';
 import '../billing.css';
@@ -12,13 +12,19 @@ import '../billing.css';
 const session = useSession();
 const toast = useToast();
 const d = ref<any>(null);
+const aging = ref<any>(null);
+const targets = ref<any>(null);
 onMounted(async () => {
   try {
     d.value = await api('/billing/dashboard');
   } catch (e) {
     toast.error((e as Error).message);
   }
+  if (COLLECT_VIEW.some((p) => session.can(p))) aging.value = await api('/billing/collections/aging').catch(() => null);
+  if ([BL.targets, BL.reports, BL.read].some((p) => session.can(p))) targets.value = await api('/billing/targets').catch(() => null);
 });
+const agingTotal = computed(() => Math.max(1, aging.value?.total ?? 0));
+const bar = (pct: number | null) => `${Math.min(100, Math.max(0, pct ?? 0))}%`;
 const maxMonth = computed(() => Math.max(1, ...(d.value?.monthly ?? []).map((m: any) => Math.abs(m.sales))));
 const maxTop = computed(() => Math.max(1, ...(d.value?.top ?? []).map((t: any) => t.total)));
 const monthName = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { month: 'short' });
@@ -31,11 +37,12 @@ const taxPct = computed(() => (d.value ? Math.min(100, Math.round((d.value.kpis.
       <div class="bl-qr" aria-hidden="true"><i v-for="n in 16" :key="n" /></div>
       <div>
         <p class="pm-kicker">الفوترة والمبيعات</p>
-        <h1>فواتير ضريبية برمز QR، وقيود آلية، وتحصيل منظم</h1>
-        <p class="pm-sub">فواتير المبيعات والإيجارات والخدمات بمعرّف فريد وعداد متسلسل ورمز QR، يُعدّها موظف ويصدرها المختص، فيُنشأ قيدها في النظام المالي تلقائيًا، ويُحصّل مبلغها بسندات القبض. تمهيدًا للربط مع منصة «فاتورة».</p>
+        <h1>دورة مبيعات كاملة: من عرض السعر إلى التحصيل</h1>
+        <p class="pm-sub">عروض أسعار تتحول لفواتير، وفواتير ضريبية برمز QR بشروط دفع وأقساط وحد ائتمان، تُنشئ قيودها في النظام المالي تلقائيًا. ثم تحصيل منظم بأعمار الديون والمتابعات والتذكير، ومستهدفات لكل موظف مبيعات مرتبطة بالموازنة.</p>
       </div>
       <div class="pm-actions">
         <RouterLink v-if="session.can(BL.invoices)" to="/billing/invoices/new" class="btn bl-glow">+ فاتورة جديدة</RouterLink>
+        <RouterLink v-if="session.can(BL.invoices)" to="/billing/quotations/new" class="btn pc-ghost">+ عرض سعر</RouterLink>
         <RouterLink v-if="session.can(BL.customers)" to="/billing/customers?new=1" class="btn pc-ghost">+ عميل جديد</RouterLink>
       </div>
     </section>
@@ -55,6 +62,23 @@ const taxPct = computed(() => (d.value ? Math.min(100, Math.round((d.value.kpis.
         <RouterLink class="pc-kpi" to="/billing/invoices?view=drafts"><small class="pm-muted">مسودات</small><b style="font-size: 1.5rem">{{ d.kpis.drafts }}</b><small class="pm-muted">لم تُرسل للإصدار</small></RouterLink>
         <RouterLink class="pc-kpi" to="/billing/customers"><small class="pm-muted">العملاء النشطون</small><b style="font-size: 1.5rem">{{ d.kpis.customers }}</b><small class="pm-muted">{{ d.kpis.items }} صنف وخدمة</small></RouterLink>
         <RouterLink class="pc-kpi" to="/billing/reconciliation"><small class="pm-muted">المطابقة مع الدليل</small><b style="font-size: 1.3rem" :style="{ color: d.reconciliation.ok ? '#047857' : '#b91c1c' }">{{ d.reconciliation.ok ? '✓ مطابق' : `✕ ${d.reconciliation.issues} فرق` }}</b><small class="pm-muted">الذمم وضريبة المخرجات</small></RouterLink>
+      </div>
+      <div v-if="aging || targets?.org?.toDate?.salesTarget" class="pc-grid" style="margin-bottom: 18px">
+        <section v-if="aging" class="card pm-panel">
+          <h2>أعمار الديون <RouterLink class="pm-link" to="/billing/collections" style="font-size: .8rem; font-weight: 400">التحصيل ←</RouterLink></h2>
+          <div class="bl-aging-bar">
+            <i v-for="b in aging.buckets" :key="b.key" :style="{ width: `${(b.amount / agingTotal) * 100}%`, background: AGING_COLOR[b.key] }" :title="`${b.label}: ${sar(b.amount)}`" />
+          </div>
+          <div class="bl-aging-legend">
+            <span v-for="b in aging.buckets" :key="b.key"><i :style="{ background: AGING_COLOR[b.key] }" />{{ b.label }} <b class="pc-num">{{ sar(b.amount) }}</b></span>
+          </div>
+          <p class="pm-muted" style="font-size: .82rem; margin: 8px 0 0">المتوقع تحصيله خلال 30 يومًا: <b>{{ sar(aging.forecast.find((f: any) => f.days === 30)?.amount ?? 0) }}</b></p>
+        </section>
+        <section v-if="targets?.org?.toDate?.salesTarget" class="card pm-panel">
+          <h2>المستهدفات حتى الآن <RouterLink class="pm-link" to="/billing/targets" style="font-size: .8rem; font-weight: 400">التفاصيل ←</RouterLink></h2>
+          <div class="bl-goal"><span>المبيعات {{ sar(targets.org.toDate.sales) }} من {{ sar(targets.org.toDate.salesTarget) }}</span><b>{{ targets.org.toDate.salesPct ?? 0 }}%</b><div><i :style="{ width: bar(targets.org.toDate.salesPct) }" /></div></div>
+          <div class="bl-goal"><span>التحصيل {{ sar(targets.org.toDate.collection) }} من {{ sar(targets.org.toDate.collectionTarget) }}</span><b>{{ targets.org.toDate.collectionPct ?? 0 }}%</b><div><i :style="{ width: bar(targets.org.toDate.collectionPct) }" style="background: #059669" /></div></div>
+        </section>
       </div>
       <div class="pc-grid">
         <section class="card pm-panel">

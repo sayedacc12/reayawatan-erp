@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { api, token } from '../api';
+import { resetPhotos } from '../modules/hr/photos';
 
 const ORG_KEY = 'erp.org';
 /** صفحة الدخول المناسبة: صفحة آخر جمعية دخل منها المستخدم، أو صفحة إدارة المنصة */
@@ -86,6 +87,7 @@ export const useSession = defineStore('session', {
     },
     logout() {
       token.clear();
+      resetPhotos();
       this.user = null;
       this.apps = [];
       this.screens = { allowed: [], hidden: [] };

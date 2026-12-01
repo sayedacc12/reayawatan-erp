@@ -7,7 +7,7 @@ import { EntriesService } from '../accounting/entries.service';
 import { VouchersService, VOUCHER_STATUS_AR } from '../accounting/vouchers.service';
 import { AttendanceService } from './attendance.service';
 import {
-  HrAdvanceRepayment, HrAllowanceType, HrEmployee, PayBasis, HrExpenseProfile, HrJob, HrLeaveRequest, HrPayrollRun, HrSettings, HrUnit, PayrollConfig, PayrollRunStatus, RunChange, RunHistory, RunLine,
+  HrAdvanceRepayment, HrAllowanceType, HrEmployee, PayBasis, ExpenseProfileChange, HrExpenseProfile, HrJob, HrLeaveRequest, HrPayrollRun, HrSettings, HrUnit, PayrollConfig, PayrollRunStatus, RunChange, RunHistory, RunLine,
 } from './entities/hr.entity';
 import { AllowanceTypeDto, ExpenseProfileDto, PayrollConfigDto, RunDecisionDto, RunLineDto, RunVouchersDto } from './hr.dto';
 import { HrCore, today } from './hr-core.service';
@@ -24,8 +24,8 @@ const ACTION_AR: Record<string, string> = {
   create: 'إصدار الكشف', recalc: 'إعادة الاحتساب', line: 'تعديل سطر', submit: 'رفع للاعتماد', approve: 'موافقة', final: 'اعتماد نهائي وإصدار القيد',
   return: 'إرجاع للتعديل', reopen: 'إلغاء الاعتماد وعكس القيد', cancel: 'إلغاء الكشف', vouchers: 'إنشاء سندات الصرف',
 };
-export const PAY_BASIS_AR: Record<PayBasis, string> = { monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة' };
-const UNIT_AR: Record<PayBasis, string> = { monthly: 'شهر', daily: 'يوم', hourly: 'ساعة', task: 'مهمة' };
+export const PAY_BASIS_AR: Record<PayBasis, string> = { monthly: 'مبلغ شهري', daily: 'باليوم', hourly: 'بالساعة', task: 'بالمهمة', volunteer: 'متطوع بلا أجر' };
+const UNIT_AR: Record<PayBasis, string> = { monthly: 'شهر', daily: 'يوم', hourly: 'ساعة', task: 'مهمة', volunteer: '—' };
 export type RunKind = 'staff' | 'contractors';
 const KIND_AR: Record<RunKind, string> = { staff: 'كشف رواتب الموظفين', contractors: 'كشف المتعاونين' };
 const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -258,7 +258,7 @@ export class PayrollService {
     );
     const unassigned = jobs.find((j) => j.p === null)?.n ?? 0;
     return rows.map((r) => ({
-      id: r.id, name: r.name, description: r.description, accounts: r.accounts, isDefault: r.isDefault, sortOrder: r.sortOrder,
+      id: r.id, name: r.name, description: r.description, accounts: r.accounts, analyticAccountId: r.analyticAccountId, isDefault: r.isDefault, sortOrder: r.sortOrder,
       jobs: (jobs.find((j) => j.p === r.id)?.n ?? 0) + (r.isDefault ? unassigned : 0),
     }));
   }
@@ -274,21 +274,37 @@ export class PayrollService {
       accounts[a.code] = a.accountId;
     }
     await this.assertAccounts(org, dto.accounts.map((a) => ({ id: a.accountId, label: `حساب مصروف «${a.code === 'gosi' ? 'التأمينات' : a.code}»`, nature: ['expenses'] })));
+    const analyticAccountId = dto.analyticAccountId ?? null;
+    if (analyticAccountId) {
+      const [a] = await this.db.query('SELECT name, kind, is_active FROM acc_analytic_accounts WHERE id = $1 AND organization_id = $2', [analyticAccountId, org]);
+      if (!a) throw new BadRequestException('الحساب التحليلي غير موجود في النظام المالي');
+      if (a.kind !== 'sub' || !a.is_active) throw new BadRequestException(`الحساب التحليلي «${a.name}» رئيسي أو موقوف، اختر حسابًا فرعيًا`);
+    }
     const dup = rows.find((r) => r.name === dto.name && r.id !== id);
     if (dup) throw new ConflictException(`توجد فئة باسم «${dto.name}»`);
     let saved: HrExpenseProfile;
+    const snap = (r: { name: string; accounts: Record<string, string>; analyticAccountId: string | null; isDefault: boolean }) =>
+      ({ name: r.name, accounts: r.accounts, analyticAccountId: r.analyticAccountId, isDefault: r.isDefault });
+    const change = (action: 'create' | 'update', before: HrExpenseProfile | null, isDefault: boolean): ExpenseProfileChange => ({
+      at: new Date().toISOString(), actorId: actor.id, actorName: actor.fullName, action,
+      before: before ? snap(before) : null, after: snap({ name: dto.name, accounts, analyticAccountId, isDefault }),
+    });
     if (id) {
       const row = rows.find((r) => r.id === id);
       if (!row) throw new NotFoundException('الفئة غير موجودة');
       if (row.isDefault && dto.isDefault === false) throw new BadRequestException('اختر فئة أخرى افتراضية بدلًا منها');
-      await repo.update({ id }, { name: dto.name, description: dto.description ?? null, accounts });
+      const history = [...(row.history ?? []), change('update', row, dto.isDefault ?? row.isDefault)];
+      await repo.update({ id, organizationId: org }, { name: dto.name, description: dto.description ?? null, accounts, analyticAccountId, history });
       saved = { ...row, name: dto.name };
     } else {
-      saved = await repo.save(repo.create({ organizationId: org, name: dto.name, description: dto.description ?? null, accounts, isDefault: false, sortOrder: rows.length }));
+      saved = await repo.save(repo.create({
+        organizationId: org, name: dto.name, description: dto.description ?? null, accounts, analyticAccountId, isDefault: false, sortOrder: rows.length,
+        history: [change('create', null, dto.isDefault ?? false)],
+      }));
     }
     if (dto.isDefault) {
       await repo.update({ organizationId: org }, { isDefault: false });
-      await repo.update({ id: saved.id }, { isDefault: true });
+      await repo.update({ id: saved.id, organizationId: org }, { isDefault: true });
     }
     return this.listProfiles(actor);
   }
@@ -300,7 +316,7 @@ export class PayrollService {
     if (row.isDefault) throw new BadRequestException('الفئة الافتراضية لا تُحذف. اجعل فئة أخرى افتراضية أولًا');
     const [{ n }] = await this.db.query('SELECT COUNT(*)::int AS n FROM hr_jobs WHERE organization_id = $1 AND expense_profile_id = $2', [org, id]);
     if (n) throw new ConflictException(`الفئة مستخدمة في ${n} من الوظائف. انقلها لفئة أخرى أولًا`);
-    await this.db.getRepository(HrExpenseProfile).delete({ id });
+    await this.db.getRepository(HrExpenseProfile).delete({ id, organizationId: org });
     return this.listProfiles(actor);
   }
 
@@ -399,6 +415,8 @@ export class PayrollService {
     const employees = await this.db.getRepository(HrEmployee).createQueryBuilder('e').where('e.organization_id = :org', { org })
       .andWhere('e.hire_date <= :end', { end }).andWhere('(e.termination_date IS NULL OR e.termination_date >= :start)', { start })
       .andWhere(`e.employment_kind = 'contractor'`)
+      // المتطوع بلا أجر لا يُصرف له شيء فلا يدخل الكشف
+      .andWhere(`e.pay_basis IS DISTINCT FROM 'volunteer'`)
       .orderBy('e.employee_no').getMany();
     const skip = await this.inOtherRun(org, month, 'contractors');
     const skipped = employees.filter((e) => skip.has(e.id));
@@ -620,6 +638,10 @@ export class PayrollService {
     );
     const acc = new Map(accounts.map((a) => [a.id, a]));
     const problems = new Set<string>();
+    // الحساب التحليلي للفئة يجب أن يبقى فرعيًا مفعّلًا في النظام المالي (قد يُحذف أو يُوقف بعد اختياره)
+    const usable: { id: string }[] = await em.query(`SELECT id FROM acc_analytic_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active`, [org]);
+    const usableIds = new Set(usable.map((a) => a.id));
+    for (const p of profiles) if (p.analyticAccountId && !usableIds.has(p.analyticAccountId)) problems.add(`الحساب التحليلي لفئة «${p.name}» (محذوف أو موقوف في النظام المالي)`);
     if (!cfg.payableAccountId) problems.add('حساب الرواتب المستحقة');
     const totals = totalsOf(r.lines);
     if (totals.gosiEmployee + totals.gosiEmployer > 0 && !cfg.gosiPayableAccountId) problems.add('حساب التأمينات المستحقة');
@@ -639,8 +661,11 @@ export class PayrollService {
     const vouchers = new Map<string, PlanVoucher>();
     const banks = new Map<string, Map<string, { employeeId: string; employeeNo: number; fullName: string; iban: string | null; amount: number }>>();
     for (const l of r.lines) {
-      const analyticId = this.analyticOf(units, l.unitId);
       const profile = profiles.find((p) => p.id === l.expenseProfileId) ?? defaultProfile;
+      // كل سطور قيد الموظف تُحمَّل على الحساب التحليلي لفئة وظيفته إن حُدد، وإلا على الحساب التحليلي لوحدته.
+      // ولا يصدر قيد رواتب بسطر مصروف بلا حساب تحليلي.
+      const analyticId = profile.analyticAccountId ?? this.analyticOf(units, l.unitId);
+      if (!analyticId) problems.add(`الحساب التحليلي لفئة «${profile.name}» أو للوحدة «${l.unitName}»`);
       for (const part of allocateLine(l)) {
         const t = types.get(part.code);
         const name = t?.name ?? part.code;
@@ -649,7 +674,6 @@ export class PayrollService {
           problems.add(`حساب مصروف «${name}» في فئة «${profile.name}»`);
           continue;
         }
-        if (acc.get(expenseId)?.requiresAnalytic && !analyticId) problems.add(`الحساب التحليلي للوحدة «${l.unitName}»`);
         add('debit', expenseId, part.expense, analyticId, name);
         const payable = t?.payableAccountId ?? cfg.payableAccountId;
         const cash = t?.cashAccountId ?? cfg.defaultCashAccountId;
@@ -672,7 +696,6 @@ export class PayrollService {
         const gosiId = profile.accounts.gosi;
         if (!gosiId) problems.add(`حساب مصروف التأمينات في فئة «${profile.name}»`);
         else {
-          if (acc.get(gosiId)?.requiresAnalytic && !analyticId) problems.add(`الحساب التحليلي للوحدة «${l.unitName}»`);
           add('debit', gosiId, l.gosiEmployer, analyticId, 'حصة الشركة في التأمينات الاجتماعية');
         }
       }
@@ -727,7 +750,8 @@ export class PayrollService {
     for (const l of r.lines) {
       const analyticId = this.analyticOf(units, l.unitId);
       const expense = round2(l.earned - l.unpaidDeduction - l.absenceDeduction - l.lateDeduction);
-      if (expenseId && acc.get(expenseId)?.requiresAnalytic && !analyticId) problems.add(`الحساب التحليلي للوحدة «${l.unitName}»`);
+      // لا يصدر قيد رواتب بسطر مصروف بلا حساب تحليلي
+      if (expenseId && !analyticId) problems.add(`الحساب التحليلي للوحدة «${l.unitName}»`);
       if (expenseId) add('debit', expenseId, expense, analyticId, 'أتعاب المتعاونين');
       if (payableId) add('credit', payableId, l.net, analyticId, 'أتعاب المتعاونين المستحقة');
       if (cfg.deductionsAccountId) add('credit', cfg.deductionsAccountId, l.otherDeduction, analyticId, 'استقطاعات من أتعاب المتعاونين');

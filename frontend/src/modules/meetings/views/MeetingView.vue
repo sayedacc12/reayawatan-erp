@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { api, openProtectedFile } from '../../../api';
 import { useToast } from '../../../stores/toast';
 import PersonPicker from '../../comms/components/PersonPicker.vue';
-import { HIST_AR, STATUS_COLOR, STEPS, fmtDate, fmtDateTime, kindOf, loadLookups, timeText, todayStr, type Lookups } from '../lib';
+import { HIST_AR, STATUS_COLOR, STEPS, fmtDate, fmtDateTime, kindOf, loadLookups, meetingIcs, timeText, todayStr, type FollowUp, type Lookups } from '../lib';
 import '../../../shared/module.css';
 import '../../comms/comms.css';
 import '../meetings.css';
@@ -26,7 +26,7 @@ interface Meeting {
   decisionNote: string | null; approvedAt: string | null; startedAt: string | null; endedAt: string | null; quorumMet: boolean | null; createdByName: string;
   body: { id: string; name: string; code: string; quorumPercent: number; secretaryName: string | null };
   quorum: { voting: number; present: number; required: number; percent: number };
-  attendees: Att[]; agenda: Item[];
+  attendees: Att[]; agenda: Item[]; followUp: FollowUp[];
   minutes: { status: string; opening: string | null; closing: string | null; version: number; hash: string | null; issuedAt: string | null; signDeadline: string | null; adoptedAt: string | null;
     adoptionMethod: string | null; adoptionNote: string | null; verifyCode: string | null; wetCopy: { name: string; at: string; byName: string } | null };
   attachments: { id: string; name: string; size: number; byName: string; at: string }[];
@@ -221,6 +221,7 @@ const show = (x: typeof modal.value) => { f.note = ''; modal.value = x; };
             <button v-if="m.can.approve" class="btn mt-glow" @click="show('decide')">اعتماد الخطة</button>
             <button v-if="m.can.rsvp" class="btn mt-glow" @click="f.rsvp = 'accepted'; show('rsvp')">{{ m.me?.rsvp === 'pending' ? 'الرد على الدعوة' : `ردك: ${m.attendees.find((a) => a.id === m!.me?.attendeeId)?.rsvpLabel}` }}</button>
             <button v-if="m.can.checkIn" class="btn mt-glow" :disabled="busy" @click="call('/check-in', undefined, 'سُجّل حضورك')">تسجيل حضوري</button>
+            <button v-if="['scheduled', 'pending_approval'].includes(m.status)" class="btn cm-ghost" title="ملف يُفتح في Outlook وتقويم الجوال" @click="meetingIcs(m)">إضافة إلى التقويم</button>
             <RouterLink v-if="['held', 'signing', 'adopted'].includes(m.status)" :to="`/meetings/m/${m.id}/print`" class="btn cm-ghost">طباعة المحضر</RouterLink>
           </div>
         </div>
@@ -316,6 +317,22 @@ const show = (x: typeof modal.value) => { f.note = ''; modal.value = x; };
           <p class="pm-muted" style="margin: 0">{{ m.can.conduct ? 'اكتب ملخص النقاش لكل بند وحدد حالته، ثم أضف التوصيات أو القرارات. ما له مسؤول يصبح مهمة عند اعتماد المحضر.' : 'البنود وما دار فيها من نقاش وتوصيات.' }}</p>
           <button v-if="m.can.editAgenda" class="btn btn-primary btn-sm" @click="openItem()">+ بند</button>
         </div>
+        <section v-if="m.followUp.length" class="card pm-panel" style="margin-bottom: 12px">
+          <h2 style="margin-bottom: 4px">متابعة توصيات الاجتماعات السابقة <b class="pm-muted" style="font-size: .85rem">{{ m.followUp.length }}</b></h2>
+          <p class="pm-muted" style="margin: 0 0 8px; font-size: .82rem">المهام المفتوحة من محاضر {{ m.body.name }} المعتمدة، وما أُنجز منذ الاجتماع السابق. تُثبَّت في المحضر عند إصداره.</p>
+          <div v-for="r in m.followUp" :key="r.id ?? r.seq + r.refNo" class="mt-rec" :style="{ '--c': r.overdue ? '#dc2626' : r.status === 'done' ? '#16a34a' : '#6366f1' }">
+            <span class="tag">{{ r.kind }} {{ r.seq }}</span>
+            <div>
+              <p>{{ r.text }}</p>
+              <small>
+                <RouterLink v-if="r.meetingId" :to="`/meetings/m/${r.meetingId}`" dir="ltr">{{ r.refNo }}</RouterLink><span v-else dir="ltr">{{ r.refNo }}</span>
+                · {{ fmtDate(r.date) }}<template v-if="r.owner"> · المسؤول: {{ r.owner }}</template> · الموعد {{ fmtDate(r.dueDate) }}<b v-if="r.overdue" style="color: #dc2626"> · متأخرة</b>
+              </small>
+            </div>
+            <RouterLink v-if="r.taskId" :to="`/comms/tasks/${r.taskId}`" class="pm-pill" style="--c: #14b8a6">{{ r.taskRef }} · {{ r.statusLabel ?? r.status }} {{ r.progress }}%</RouterLink>
+            <span v-else class="pm-pill" style="--c: #14b8a6">{{ r.status }} {{ r.progress }}%</span>
+          </div>
+        </section>
         <article v-for="(i, idx) in m.agenda" :key="i.id" class="mt-item-card" :style="{ '--i': idx }">
           <header>
             <span class="mt-seq">{{ i.seq }}</span>

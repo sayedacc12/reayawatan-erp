@@ -11,6 +11,8 @@ import AnalyticPicker, { type Share } from './AnalyticPicker.vue';
 export interface VoucherInput {
   id?: string; voucherDate: string; partyName: string; partnerId: string | null; amount: number | null; purpose: string; sourceType: 'manual' | 'opportunity' | 'store' | 'payroll' | 'membership' | 'separation' | 'comms' | 'assets';
   sourceRef: string | null; projectName: string | null; method: string; methodRef: string | null; cashAccountId: string | null; counterAccountId: string | null; analytic: Share[];
+  /** سند الصرف: لا يوجد مستند إتمام صرف، فيُرحَّل مباشرة بعد الاعتماد النهائي */
+  noCompletionDoc?: boolean;
 }
 const props = defineProps<{ kind: 'receipt' | 'payment'; initial?: Partial<VoucherInput> & { counterAccountCode?: string; counterAccountName?: string }; orgName: string }>();
 const emit = defineEmits<{ saved: [{ id: string; serial: number }]; close: [] }>();
@@ -23,8 +25,33 @@ const busy = ref(false);
 const picker = ref(false);
 const f = reactive<VoucherInput>({
   voucherDate: todayStr(), partyName: '', partnerId: null, amount: null, purpose: '', sourceType: 'manual', sourceRef: null, projectName: null,
-  method: 'transfer', methodRef: null, cashAccountId: null, counterAccountId: null, analytic: [], ...props.initial,
+  method: 'transfer', methodRef: null, cashAccountId: null, counterAccountId: null, analytic: [], noCompletionDoc: false, ...props.initial,
 });
+/** مرفقات اختيارية تُرفع بعد حفظ السند الجديد (فاتورة، عرض سعر، خطاب...) */
+const files = ref<File[]>([]);
+const MAX_FILES = 10;
+function pickFiles(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const picked = [...(input.files ?? [])];
+  input.value = '';
+  const big = picked.filter((x) => x.size > 10 * 1024 * 1024);
+  if (big.length) toast.error(`حجم الملف أكبر من 10 ميجابايت: ${big.map((x) => x.name).join('، ')}`);
+  files.value = [...files.value, ...picked.filter((x) => x.size <= 10 * 1024 * 1024)].slice(0, MAX_FILES);
+}
+async function uploadFiles(id: string) {
+  let failed = 0;
+  for (const file of files.value) {
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      await api(`/accounting/voucher/${id}/files`, { method: 'POST', body: fd });
+    } catch (e) {
+      failed++;
+      toast.error(`تعذر رفع «${file.name}»: ${(e as Error).message}`);
+    }
+  }
+  return failed;
+}
 onMounted(async () => {
   await Promise.all([
     loadAccounts(),
@@ -53,13 +80,17 @@ function pickPartner(id: string | null) {
 async function save() {
   busy.value = true;
   try {
-    const body = { ...f, amount: Number(f.amount), methodRef: f.methodRef || null, sourceRef: f.sourceRef || null, projectName: f.projectName || null };
+    const body = {
+      ...f, amount: Number(f.amount), methodRef: f.methodRef || null, sourceRef: f.sourceRef || null, projectName: f.projectName || null,
+      noCompletionDoc: !isR.value && !!f.noCompletionDoc,
+    };
     delete (body as { id?: string }).id;
     for (const k of ['counterAccountCode', 'counterAccountName'] as const) delete (body as Record<string, unknown>)[k];
     const r = f.id
       ? await api<{ id: string; serial: number }>(`/accounting/voucher/${f.id}`, { method: 'PUT', json: body })
       : await api<{ id: string; serial: number }>(`/accounting/vouchers/${props.kind}`, { method: 'POST', json: body });
-    toast.success(f.id ? 'تم حفظ التعديل' : `تم حفظ ${isR.value ? 'سند القبض' : 'سند الصرف'} رقم ${r.serial}`);
+    const failed = !f.id && files.value.length ? await uploadFiles(r.id) : 0;
+    toast.success(f.id ? 'تم حفظ التعديل' : `تم حفظ ${isR.value ? 'سند القبض' : 'سند الصرف'} رقم ${r.serial}${files.value.length - failed ? ` مع ${files.value.length - failed} مرفق` : ''}`);
     emit('saved', r);
   } catch (e) {
     toast.error((e as Error).message);
@@ -139,6 +170,24 @@ async function save() {
       <label class="field"><span>المشروع (اختياري)</span><input v-model="f.projectName" class="input" placeholder="يُربط بإدارة المشاريع لاحقًا" /></label>
     </div>
 
+    <div v-if="!isR" :class="['nodoc', { on: f.noCompletionDoc }]">
+      <label><input v-model="f.noCompletionDoc" type="checkbox" /> <b>لا يوجد مستند إتمام صرف</b></label>
+      <small>{{ f.noCompletionDoc
+        ? 'سيُرحَّل القيد مباشرة بعد الاعتماد النهائي، وتظهر على السند علامة توضح عدم وجود مستند إتمام الصرف.'
+        : 'بعد الاعتماد النهائي يمر السند بمرحلة «إتمام الصرف»، ولا يُرحَّل قيده إلا بعد إرفاق مستند يؤكد الصرف من البنك.' }}</small>
+    </div>
+
+    <div v-if="!f.id" class="attach">
+      <div class="attach-head">
+        <b>المرفقات (اختياري)</b>
+        <label class="btn btn-sm">+ إرفاق ملفات<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" multiple hidden @change="pickFiles" /></label>
+      </div>
+      <small class="pm-muted">PDF أو صورة (JPG أو PNG)، حتى 10 ميجابايت للملف، و{{ MAX_FILES }} ملفات بحد أعلى.</small>
+      <ul v-if="files.length">
+        <li v-for="(x, i) in files" :key="i">📎 {{ x.name }} <button type="button" class="btn-link" @click="files.splice(i, 1)">حذف</button></li>
+      </ul>
+    </div>
+
     <div class="modal-actions">
       <button class="btn btn-primary" :disabled="busy">{{ f.id ? 'حفظ التعديل' : 'حفظ كمسودة' }}</button>
       <button type="button" class="btn" @click="emit('close')">إلغاء</button>
@@ -172,5 +221,14 @@ async function save() {
 .locked { display: flex; align-items: center; gap: 6px; background: color-mix(in srgb, var(--c) 8%, transparent); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
 .an { width: 100%; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .an.need { border-color: #f59e0b; color: #b45309; }
+.nodoc { margin-top: 14px; border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.nodoc label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.nodoc small { color: var(--muted); }
+.nodoc.on { border-color: #fb923c; background: #fff7ed; }
+.nodoc.on b { color: #9a3412; }
+.attach { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.attach-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.attach ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.btn-link { background: none; border: 0; color: #dc2626; cursor: pointer; font: inherit; font-size: .85rem; }
 @media (max-width: 700px) { .grid .wide { grid-column: auto; } .partner, .src { width: 100%; } }
 </style>

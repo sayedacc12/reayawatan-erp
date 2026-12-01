@@ -13,6 +13,9 @@ export class SettingsDto {
   @Type(() => Number) @IsInt() @Min(1) @Max(365) taskDays!: number;
   @Type(() => Number) @IsInt() @Min(1) @Max(100) defaultQuorum!: number;
   @Nullable() @trim() @IsString() @MaxLength(1000) minutesFooter?: string | null;
+  @IsOptional() @IsBoolean() notifyEnabled?: boolean;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(7) remindDays?: number;
+  @IsOptional() @IsBoolean() signRemind?: boolean;
 }
 
 export class BodyMemberDto {

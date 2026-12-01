@@ -11,7 +11,7 @@ import '../acc.css';
 import StarterSettings from '../../../components/StarterSettings.vue';
 
 interface Category { id: string; name: string; behavior: 'customer' | 'supplier' | 'other'; behaviorLabel: string; partners: number }
-interface Settings { analyticLevels: number; warehouseTypes: string[]; chartInstalledAt: string | null; closingAccount: { id: string; code: string; name: string } | null; categories: Category[] }
+interface Settings { analyticLevels: number; warehouseTypes: string[]; paymentCompletion: boolean; chartInstalledAt: string | null; closingAccount: { id: string; code: string; name: string } | null; categories: Category[] }
 interface ChartInfo { name: string; accounts: number; postingAccounts: number; levels: number; installedAt: string | null; canInstall: boolean; existingAccounts: number }
 interface Stage { id?: string | null; name: string; instructions: string | null; roleId: string | null; pending?: number }
 
@@ -174,6 +174,16 @@ const kindStages = computed(() => (tab.value === 'receipt' || tab.value === 'pay
         <p class="pm-muted">عند فتح سنة جديدة لا تُرحَّل أرصدة الإيرادات والمصروفات، وتُقفل نتيجتها (الفائض أو العجز) في هذا الحساب.</p>
         <div class="modal-actions"><button class="btn btn-primary" :disabled="busy" @click="patch({ analyticLevels: levels, closingAccountId: closingId })">حفظ</button></div>
       </section>
+      <section v-if="tab === 'general'" class="card pm-panel">
+        <h2>مرحلة إتمام الصرف لسندات الصرف</h2>
+        <label class="pc-toggle">
+          <input type="checkbox" :checked="s.paymentCompletion" :disabled="busy"
+            @change="patch({ paymentCompletion: ($event.target as HTMLInputElement).checked }, ($event.target as HTMLInputElement).checked ? 'فُعّلت مرحلة إتمام الصرف' : 'أُوقفت مرحلة إتمام الصرف')" />
+          <b>تفعيل مرحلة «إتمام الصرف»</b>
+        </label>
+        <p class="pm-muted">عند التفعيل: سند الصرف المعتمد نهائيًا لا يتحول إلى قيد مرحّل إلا بعد إرفاق مستند يؤكد الصرف من البنك، وتظهر مهمة للمحاسب في جرس المهام.
+          يُستثنى السند الآجل، والسند الذي حدد له المحاسب «لا يوجد مستند إتمام صرف». الإيقاف لا يمس السندات التي تنتظر الإتمام الآن.</p>
+      </section>
 
       <section v-if="tab === 'chart'" class="card pm-panel chartbox">
         <div class="chart-hero">
@@ -300,4 +310,5 @@ const kindStages = computed(() => (tab.value === 'receipt' || tab.value === 'pay
 .list-move, .list-enter-active, .list-leave-active { transition: all .3s var(--ease); }
 .list-enter-from, .list-leave-to { opacity: 0; transform: translateX(-20px); }
 .acts { display: flex; gap: 6px; justify-content: flex-end; }
+.pc-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px; }
 </style>

@@ -8,7 +8,7 @@ import { accLabel, type AccLookups, type AllowanceType } from '../lib';
  * حسابات المصروف حسب طبيعة الوظيفة: لكل فئة (إدارية، برامج وأنشطة، جمع أموال...) حساب مصروف لكل بند من بنود الراتب
  * ولحصة الشركة في التأمينات. تُختار الفئة في الوصف الوظيفي، فيُحمَّل راتب كل موظف على حسابات فئة وظيفته.
  */
-interface Profile { id: string; name: string; description: string | null; accounts: Record<string, string>; isDefault: boolean; jobs: number }
+interface Profile { id: string; name: string; description: string | null; accounts: Record<string, string>; analyticAccountId: string | null; isDefault: boolean; jobs: number }
 const toast = useToast();
 const rows = ref<Profile[]>([]);
 const types = ref<AllowanceType[]>([]);
@@ -28,21 +28,21 @@ onMounted(load);
 const items = computed(() => [...types.value.map((t) => ({ code: t.code, name: t.name })), { code: 'gosi', name: 'التأمينات (حصة الشركة)' }]);
 const expenses = computed(() => lk.value?.accounts.filter((a) => a.nature === 'expenses') ?? []);
 const editing = ref<Profile | null>(null);
-const form = reactive({ show: false, name: '', description: '', isDefault: false, accounts: {} as Record<string, string> });
+const form = reactive({ show: false, name: '', description: '', isDefault: false, analyticAccountId: '', accounts: {} as Record<string, string> });
 function openNew() {
   editing.value = null;
   // نبدأ من حسابات الفئة الافتراضية لتسهيل الإعداد
   const base = rows.value.find((r) => r.isDefault)?.accounts ?? {};
-  Object.assign(form, { show: true, name: '', description: '', isDefault: false, accounts: Object.fromEntries(items.value.map((i) => [i.code, base[i.code] ?? ''])) });
+  Object.assign(form, { show: true, name: '', description: '', isDefault: false, analyticAccountId: '', accounts: Object.fromEntries(items.value.map((i) => [i.code, base[i.code] ?? ''])) });
 }
 function openEdit(p: Profile) {
   editing.value = p;
-  Object.assign(form, { show: true, name: p.name, description: p.description ?? '', isDefault: p.isDefault, accounts: Object.fromEntries(items.value.map((i) => [i.code, p.accounts[i.code] ?? ''])) });
+  Object.assign(form, { show: true, name: p.name, description: p.description ?? '', isDefault: p.isDefault, analyticAccountId: p.analyticAccountId ?? '', accounts: Object.fromEntries(items.value.map((i) => [i.code, p.accounts[i.code] ?? ''])) });
 }
 async function save() {
   try {
     const body = {
-      name: form.name.trim(), description: form.description.trim() || null, isDefault: form.isDefault,
+      name: form.name.trim(), description: form.description.trim() || null, isDefault: form.isDefault, analyticAccountId: form.analyticAccountId || null,
       accounts: Object.entries(form.accounts).filter(([, v]) => v).map(([code, accountId]) => ({ code, accountId })),
     };
     rows.value = editing.value
@@ -63,6 +63,10 @@ async function remove() {
     toast.error((e as Error).message);
   }
 }
+const anLabel = (id: string) => {
+  const a = lk.value?.analytics.find((x) => x.id === id);
+  return a ? `${a.code} ${a.name}` : '—';
+};
 const missing = (p: Profile) => items.value.filter((i) => !p.accounts[i.code]).length;
 </script>
 
@@ -88,6 +92,10 @@ const missing = (p: Profile) => items.value.filter((i) => !p.accounts[i.code]).l
         <p class="hr-mini">{{ p.jobs }} من الوظائف<span v-if="missing(p)" style="color: #ef4444"> · {{ missing(p) }} بند بلا حساب</span></p>
         <table class="table" style="table-layout: fixed; width: 100%">
           <tbody>
+            <tr>
+              <td style="width: 38%">الحساب التحليلي</td>
+              <td>{{ p.analyticAccountId ? anLabel(p.analyticAccountId) : 'الحساب التحليلي للوحدة' }}</td>
+            </tr>
             <tr v-for="i in items" :key="i.code">
               <td style="width: 38%">{{ i.name }}</td>
               <td :style="{ color: p.accounts[i.code] ? undefined : '#ef4444' }">{{ p.accounts[i.code] ? accLabel(lk, p.accounts[i.code]) : 'غير محدد' }}</td>
@@ -103,6 +111,10 @@ const missing = (p: Profile) => items.value.filter((i) => !p.accounts[i.code]).l
           <label class="field"><span>اسم الفئة</span><input v-model="form.name" class="input" required placeholder="مثل: البرامج والأنشطة" /></label>
           <label class="field"><span>وصف مختصر</span><input v-model="form.description" class="input" placeholder="لمن تُستخدم هذه الفئة" /></label>
         </div>
+        <label class="field"><span>الحساب التحليلي لنوع المصروف</span>
+          <select v-model="form.analyticAccountId" class="input"><option value="">الحساب التحليلي للوحدة الإدارية</option><option v-for="a in lk?.analytics ?? []" :key="a.id" :value="a.id">{{ a.code }} {{ a.name }}</option></select>
+          <small class="pm-muted">من الحسابات التحليلية في النظام المالي. يُحمَّل عليه مصروف رواتب وظائف هذه الفئة، وإن تُرك فارغًا يُحمَّل على الحساب التحليلي لوحدة الموظف.</small>
+        </label>
         <div class="hr-sec">حساب المصروف لكل بند</div>
         <label v-for="i in items" :key="i.code" class="field"><span>{{ i.name }}</span>
           <select v-model="form.accounts[i.code]" class="input"><option value="">—</option><option v-for="a in expenses" :key="a.id" :value="a.id">{{ a.code }} {{ a.name }}</option></select>

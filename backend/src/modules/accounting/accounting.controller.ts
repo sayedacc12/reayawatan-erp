@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
@@ -8,7 +8,7 @@ import { CurrentOrgUser, OrgUser, RequireAnyPermission, RequirePermissions } fro
 import { isTypeCode, today } from './acc-core.service';
 import {
   AccountDto, AccountUpdateDto, AnalyticDto, AnalyticUpdateDto, BatchPostDto, CashAccountDto, CategoryDto, EntryDto, EntryUpdateDto,
-  InventoryDto, MonthDto, MonthsDto, DocumentTypeDto, PartnerDto, ReasonDto, RequestDecisionDto, SequencesDto, SettingsDto, SetupDto, SetupUpdateDto,
+  InventoryDto, MonthDto, MonthsDto, DocumentTypeDto, NoCompletionDocDto, PartnerDto, ReasonDto, RequestDecisionDto, SequencesDto, SettingsDto, SetupDto, SetupUpdateDto,
   VoucherDecisionDto, VoucherDto, VoucherRequestDto, VoucherStagesDto,
 } from './accounting.dto';
 import { ACC_PERMISSIONS as P } from './accounting.manifest';
@@ -29,6 +29,7 @@ const date = (v: string | undefined, fallback: string) => {
   if (!DATE.test(v)) throw new BadRequestException('التاريخ غير صحيح');
   return v;
 };
+const voucherUpload = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
 const kindOf = (k: string): VoucherKind => {
   if (k !== 'receipt' && k !== 'payment') throw new BadRequestException('نوع السند غير صحيح');
   return k;
@@ -405,7 +406,7 @@ export class AccountingController {
     @Query('from') from?: string, @Query('to') to?: string, @Query('mine') mine?: string,
   ) {
     return this.vouchers.list(actor, kindOf(kind), {
-      status: ['draft', 'pending', 'returned', 'approved', 'rejected', 'cancelled'].includes(status ?? '') ? (status as VoucherStatus) : undefined,
+      status: ['draft', 'pending', 'returned', 'completing', 'approved', 'rejected', 'cancelled'].includes(status ?? '') ? (status as VoucherStatus) : undefined,
       q: q || undefined, dateFrom: from ? date(from, '') : undefined, dateTo: to ? date(to, '') : undefined, mine: mine === '1',
     });
   }
@@ -450,6 +451,46 @@ export class AccountingController {
   @RequirePermissions(P.approveReceiptCancel)
   decideRequest(@CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @Body() dto: RequestDecisionDto) {
     return this.vouchers.decideRequest(actor, id, dto);
+  }
+
+  // ---------------- إتمام الصرف ومرفقات السندات ----------------
+
+  /** إتمام الصرف: إرفاق مستند الصرف من البنك، وعنده يُرحَّل قيد السند */
+  @Post('voucher/:id/complete')
+  @RequirePermissions(P.payments)
+  @UseInterceptors(voucherUpload)
+  completeVoucher(@CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @UploadedFile() file: Express.Multer.File, @Body('note') note?: string) {
+    return this.vouchers.complete(actor, id, file, typeof note === 'string' ? note : null);
+  }
+
+  @Post('voucher/:id/no-completion')
+  @RequirePermissions(P.payments)
+  setNoCompletion(@CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @Body() dto: NoCompletionDocDto) {
+    return this.vouchers.setNoCompletion(actor, id, dto.value);
+  }
+
+  @Post('voucher/:id/files')
+  @RequireAnyPermission(P.receipts, P.payments)
+  @UseInterceptors(voucherUpload)
+  attachVoucherFile(@CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @UploadedFile() file: Express.Multer.File) {
+    return this.vouchers.attach(actor, id, file);
+  }
+
+  @Delete('voucher/:id/files/:fileId')
+  @RequireAnyPermission(P.receipts, P.payments)
+  removeVoucherFile(@CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @Param('fileId', uuid) fileId: string) {
+    return this.vouchers.removeFile(actor, id, fileId);
+  }
+
+  @Get('voucher/:id/files/:fileId')
+  @RequirePermissions(P.read)
+  async voucherFile(
+    @CurrentOrgUser() actor: OrgUser, @Param('id', uuid) id: string, @Param('fileId', uuid) fileId: string, @Res({ passthrough: true }) res: Response,
+  ) {
+    const f = await this.vouchers.openFile(actor, id, fileId);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return new StreamableFile(f.stream, { type: f.mime, disposition: `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}` });
   }
 
   // ---------------- محضر جرد السندات ----------------

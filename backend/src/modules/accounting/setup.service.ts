@@ -7,6 +7,7 @@ import {
 } from './acc-core.service';
 import { SequencesDto, SetupDto, SetupUpdateDto } from './accounting.dto';
 import { EntriesService } from './entries.service';
+import { BankRecService } from './bank-rec.service';
 import { FiscalYear, JournalEntry, PeriodLock, VoucherInventory, VoucherSequence } from './entities/accounting.entity';
 
 /** فارق بين رصيد نهاية المدة في سنة ورصيد بداية المدة في السنة التالية */
@@ -23,7 +24,7 @@ type OpeningLine = { accountId: string; partnerId: string | null; net: number };
  */
 @Injectable()
 export class SetupService {
-  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService) {}
+  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService, private readonly bankRecs: BankRecService) {}
 
   async overview(actor: OrgUser) {
     const org = actor.organizationId;
@@ -88,26 +89,35 @@ export class SetupService {
   /** الإعداد الأول: السنة المالية وتواريخها، والرقم الضريبي، وبداية أرقام سندات القبض والصرف */
   async setup(actor: OrgUser, dto: SetupDto) {
     const org = actor.organizationId;
-    if (dto.endDate <= dto.startDate) throw new BadRequestException('تاريخ نهاية السنة المالية يجب أن يكون بعد تاريخ بدايتها');
-    if (addDays(addMonths(dto.startDate, 12), -1) !== dto.endDate) {
-      throw new BadRequestException('السنة المالية 12 شهرًا: تاريخ النهاية يكون قبل نفس تاريخ البداية في العام التالي بيوم');
-    }
-    let start = dto.startDate;
-    let end = dto.endDate;
+    let name: number;
+    let start: string;
+    let end: string;
     if (dto.isFirstYear) {
+      // السنة الأولى: لا يُعتد بإعدادات السنة المالية العادية، والسنة تُسمى بسنة نهايتها
       if (!dto.firstYearStart || !dto.firstYearEnd) throw new BadRequestException('اكتب تاريخ بداية ونهاية السنة المالية الأولى');
       if (dto.firstYearEnd <= dto.firstYearStart) throw new BadRequestException('نهاية السنة المالية الأولى يجب أن تكون بعد بدايتها');
       if (dto.firstYearEnd > addDays(addMonths(dto.firstYearStart, 24), -1)) throw new BadRequestException('السنة المالية الأولى لا تزيد عن 24 شهرًا');
       start = dto.firstYearStart;
       end = dto.firstYearEnd;
-    } else if (!dto.receiptStart || !dto.paymentStart) {
-      throw new BadRequestException('اكتب أول رقم لسندات القبض وأول رقم لسندات الصرف، تاليًا لآخر رقم في محضر جرد السندات للسنة السابقة');
+      name = Number(end.slice(0, 4));
+    } else {
+      if (!dto.fiscalYear || !dto.startDate || !dto.endDate) throw new BadRequestException('اكتب السنة المالية وتاريخ بدايتها ونهايتها');
+      if (dto.endDate <= dto.startDate) throw new BadRequestException('تاريخ نهاية السنة المالية يجب أن يكون بعد تاريخ بدايتها');
+      if (addDays(addMonths(dto.startDate, 12), -1) !== dto.endDate) {
+        throw new BadRequestException('السنة المالية 12 شهرًا: تاريخ النهاية يكون قبل نفس تاريخ البداية في العام التالي بيوم');
+      }
+      if (!dto.receiptStart || !dto.paymentStart) {
+        throw new BadRequestException('اكتب أول رقم لسندات القبض وأول رقم لسندات الصرف، تاليًا لآخر رقم في محضر جرد السندات للسنة السابقة');
+      }
+      start = dto.startDate;
+      end = dto.endDate;
+      name = dto.fiscalYear;
     }
     this.checkFuture(start);
     await this.db.transaction(async (em) => {
       if (await em.getRepository(FiscalYear).exist({ where: { organizationId: org } })) throw new ConflictException('تم إعداد الافتتاحيات من قبل');
       const year = await em.getRepository(FiscalYear).save(em.create(FiscalYear, {
-        organizationId: org, name: dto.fiscalYear, startDate: start, endDate: end, isFirst: dto.isFirstYear, status: 'open',
+        organizationId: org, name, startDate: start, endDate: end, isFirst: dto.isFirstYear, status: 'open',
       }));
       // السنة الأولى: سندات القبض والصرف تبدأ من 1 تلقائيًا
       await this.createSequences(em, year, dto.isFirstYear ? 1 : dto.receiptStart!, dto.isFirstYear ? 1 : dto.paymentStart!);
@@ -181,6 +191,10 @@ export class SetupService {
       if (drafts) throw new ConflictException(`لا يُغلق الشهر قبل ترحيل كل مستنداته: فيه ${drafts} قيد غير مرحّل. رحّلها أو ألغها أولًا`);
       const open = await this.entries.openVoucherCount(em, org, from, to);
       if (open) throw new ConflictException(`لا يُغلق الشهر قبل ترحيل كل مستنداته: فيه ${open} سند قبض أو صرف لم يكتمل اعتماده أو عليه طلب معلق`);
+      if ((await this.bankRecs.config(org, em)).monthClose === 'block') {
+        const banks = await this.bankRecs.unreconciledBanks(org, month, em);
+        if (banks.length) throw new ConflictException(`لا يُغلق الشهر قبل اعتماد التسوية البنكية لـ: ${banks.join('، ')}`);
+      }
       await em.getRepository(PeriodLock).save(em.create(PeriodLock, { organizationId: org, fiscalYearId: y.id, month, closedByName: actor.fullName }));
     });
     return this.overview(actor);
@@ -196,14 +210,18 @@ export class SetupService {
         WHERE organization_id = $1 AND status = 'draft' AND document_date BETWEEN $2 AND $3 GROUP BY 1`, [org, y.startDate, y.endDate]);
     const open: { m: string; n: number }[] = await this.db.query(
       `SELECT to_char(voucher_date, 'YYYY-MM') AS m, COUNT(*)::int AS n FROM acc_vouchers
-        WHERE organization_id = $1 AND voucher_date BETWEEN $2 AND $3 AND (status IN ('draft', 'pending', 'returned') OR request_kind IS NOT NULL) GROUP BY 1`,
+        WHERE organization_id = $1 AND voucher_date BETWEEN $2 AND $3 AND (status IN ('draft', 'pending', 'returned', 'completing') OR request_kind IS NOT NULL) GROUP BY 1`,
       [org, y.startDate, y.endDate]);
     const posted: { m: string; n: number }[] = await this.db.query(
       `SELECT to_char(document_date, 'YYYY-MM') AS m, COUNT(*)::int AS n FROM acc_entries
         WHERE organization_id = $1 AND status = 'posted' AND document_date BETWEEN $2 AND $3 GROUP BY 1`, [org, y.startDate, y.endDate]);
     const n = (rows: { m: string; n: number }[], m: string) => rows.find((r) => r.m === m)?.n ?? 0;
     const now = today().slice(0, 7);
+    const unrec = new Map<string, string[]>();
+    for (const m of monthsBetween(y.startDate, y.endDate).filter((x) => x <= now)) unrec.set(m, await this.bankRecs.unreconciledBanks(org, m));
+    const recCfg = await this.bankRecs.config(org);
     return {
+      bankRecMonthClose: recCfg.monthClose,
       year: {
         id: y.id, name: y.name, status: y.status, startDate: y.startDate, endDate: y.endDate, closedAt: y.closedAt, closedByName: y.closedByName,
         reopenedAt: y.reopenedAt, reopenedByName: y.reopenedByName,
@@ -213,7 +231,7 @@ export class SetupService {
         const lock = locks.find((l) => l.month === m);
         return {
           month: m, closed: !!lock, closedAt: lock?.closedAt ?? null, closedByName: lock?.closedByName ?? null, future: m > now,
-          draftEntries: n(drafts, m), openVouchers: n(open, m), postedEntries: n(posted, m),
+          draftEntries: n(drafts, m), openVouchers: n(open, m), postedEntries: n(posted, m), unreconciledBanks: unrec.get(m) ?? [],
         };
       }),
     };

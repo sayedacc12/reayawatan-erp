@@ -4,7 +4,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { CORE_PERMISSIONS } from '../../core/core.manifest';
 import { propagatePerson } from '../../core/users/person-sync';
-import { ContractType, HrEmployee, HrGrade, HrJob, HrLeaveRequest, HrPerformanceCard, HrRequest, HrUnit, LeaveStatus, QiwaStatus } from './entities/hr.entity';
+import { ContractType, HrEmployee, HrEmployeeImport, HrGrade, HrJob, HrLeaveRequest, HrPerformanceCard, HrRequest, HrUnit, LeaveStatus, QiwaStatus } from './entities/hr.entity';
 import { EmployeeDto, EosCalcDto, LeaveDto, TerminateDto } from './hr.dto';
 import { HrCore, today } from './hr-core.service';
 import { HR_PERMISSIONS as P } from './hr.manifest';
@@ -60,7 +60,7 @@ export class PeopleService {
       unitName: units.get(e.unitId)?.name ?? '', jobTitle: jobs.get(e.jobId)?.title ?? '', gradeName: e.gradeId ? grades.get(e.gradeId)?.code ?? null : null,
       hireDate: e.hireDate, contractType: e.contractType, contractTypeLabel: CONTRACT_AR[e.contractType], contractEnd: e.contractEnd,
       qiwaStatus: e.qiwaStatus, status: e.status, terminationDate: e.terminationDate, userId: e.userId,
-      employmentKind: e.employmentKind,
+      employmentKind: e.employmentKind, photoAt: e.photoAt,
       gross: salaries ? (e.employmentKind === 'contractor' ? null : round2(e.basicSalary + e.allowances.reduce((s, a) => s + a.amount, 0))) : null,
     }));
   }
@@ -182,8 +182,9 @@ export class PeopleService {
     }
     if (dto.employmentKind === 'contractor') {
       // المتعاون: أجره من أساس العقد وقيمته، فلا راتب أساسي ولا بدلات ولا تأمينات ولا مرتبة
-      if (!dto.payBasis) throw new BadRequestException('اختر طريقة احتساب أجر المتعاون (شهري، يومي، بالساعة، بالمهمة)');
-      if (!dto.payRate) throw new BadRequestException('اكتب قيمة أجر المتعاون');
+      if (!dto.payBasis) throw new BadRequestException('اختر طريقة احتساب أجر المتعاون (شهري، يومي، بالساعة، بالمهمة، متطوع بلا أجر)');
+      if (dto.payBasis === 'volunteer') dto.payRate = null;
+      else if (!dto.payRate) throw new BadRequestException('اكتب قيمة أجر المتعاون');
       dto.basicSalary = 0;
       dto.allowances = [];
       dto.salaryException = null;
@@ -241,6 +242,52 @@ export class PeopleService {
     return { id };
   }
 
+  /** فحص بيانات موظف جديد بقواعد الحفظ نفسها دون حفظ (للاستيراد) */
+  async check(org: string, dto: EmployeeDto) {
+    await this.validate(org, dto, await this.core.policy(org));
+  }
+
+  /**
+   * إضافة عدة موظفين دفعة واحدة (الاستيراد من Excel): كلهم أو لا أحد.
+   * كل موظف يُفحص بقواعد الإضافة نفسها، ثم يُحفظون في معاملة واحدة بأرقام متتالية.
+   */
+  async createMany(actor: OrgUser, dtos: EmployeeDto[], audit?: { fileName: string; fileSha256: string; skippedRows: number[] }) {
+    const org = actor.organizationId;
+    const policy = await this.core.policy(org);
+    const checked: { dto: EmployeeDto; v: Awaited<ReturnType<PeopleService['validate']>> }[] = [];
+    for (const dto of dtos) checked.push({ dto, v: await this.validate(org, dto, policy) });
+    return this.db.transaction(async (em) => {
+      const repo = em.getRepository(HrEmployee);
+      const ids: string[] = [];
+      for (const { dto, v } of checked) {
+        // يُعاد فحص التكرار داخل المعاملة حتى لا يُضاف الموظف مرتين باستيرادين متزامنين
+        const dup = await repo.findOne({ where: { organizationId: org, nationalId: dto.nationalId }, select: { id: true, fullName: true } });
+        if (dup) throw new ConflictException(`رقم الهوية مسجل للموظف ${dup.fullName}`);
+        if (dto.userId && await repo.exists({ where: { organizationId: org, userId: dto.userId } })) throw new ConflictException(`حساب الدخول مربوط بموظف آخر (${dto.fullName})`);
+        const no = await this.core.nextNo(em, org, 'nextEmployeeNo');
+        const e = await repo.save(repo.create({
+          ...dto, organizationId: org, employeeNo: no, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening,
+          step: dto.step ?? 1, managerId: dto.managerId ?? null, salaryException: dto.salaryException ?? null,
+        }));
+        ids.push(e.id);
+      }
+      if (audit) {
+        // سجل الاستيراد في المعاملة نفسها: من استورد ومتى، والملف، ومن أُضيف، وأي حسابات دخول رُبطت
+        const log = em.getRepository(HrEmployeeImport);
+        await log.save(log.create({
+          organizationId: org, fileName: audit.fileName.slice(0, 250), fileSha256: audit.fileSha256, createdById: actor.id, createdByName: actor.fullName,
+          employeeIds: ids, skippedRows: audit.skippedRows,
+          links: checked.map((c, i) => ({ employeeId: ids[i], userId: c.dto.userId ?? '' })).filter((l) => l.userId),
+        }));
+      }
+      return ids;
+    }).catch((e: unknown) => {
+      // سباق استيرادين: القيد الفريد يمنع التكرار، ويُعاد للمستخدم تعارض واضح بدل خطأ عام
+      if ((e as { code?: string })?.code === '23505') throw new ConflictException('بعض الموظفين أُضيفوا للتو في عملية أخرى. أعد فحص الملف');
+      throw e;
+    });
+  }
+
   async update(actor: OrgUser, id: string, dto: EmployeeDto) {
     const org = actor.organizationId;
     const e = await this.employee(org, id);
@@ -253,7 +300,9 @@ export class PeopleService {
       dto.payBasis = e.payBasis;
       dto.payRate = e.payRate;
     }
-    if ((dto.employmentKind ?? 'staff') !== e.employmentKind) {
+    // تحويل المتعاون إلى متطوع بلا أجر أو العكس يُخرجه من كشف المتعاونين أو يُدخله، فيُعامل كتغيير التصنيف
+    const volunteerToggle = e.employmentKind === 'contractor' && (dto.employmentKind ?? 'staff') === 'contractor' && (dto.payBasis === 'volunteer') !== (e.payBasis === 'volunteer');
+    if ((dto.employmentKind ?? 'staff') !== e.employmentKind || volunteerToggle) {
       // لا يتغير التصنيف وهو في كشف قائم لم يُلغَ، حتى لا يُصرف له في كشفين للشهر نفسه
       const [open] = await this.db.query(
         `SELECT r.month FROM hr_payroll_runs r WHERE r.organization_id = $1 AND r.status IN ('draft', 'returned', 'pending')

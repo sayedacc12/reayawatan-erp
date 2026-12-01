@@ -4,7 +4,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { toLatinDigits } from '../../core/contact-validation';
 import {
   BILLING_MODES, BlSettings, BuyerSnapshot, CUSTOMER_KINDS, DOC_KINDS, DOC_STATUS, DOC_TYPES, DocKind, DocLine, ID_TYPES, ITEM_KINDS, LogEntry, NOTE_REASONS,
-  NationalAddress, PaymentBank, SELLER_ID_TYPES, VAT_CATEGORIES, VAT_REASONS, VatBreakdown, VatCategory,
+  NationalAddress, PaymentBank, SELLER_ID_TYPES, VAT_CATEGORIES, VAT_REASONS, VatBreakdown, VatCategory, FOLLOWUP_KINDS, PAYMENT_TERMS, QUOTE_STATUS, WRITEOFF_STATUS,
 } from './entities/billing.entity';
 
 /** تاريخ اليوم بتوقيت الرياض */
@@ -155,20 +155,28 @@ export class BillingCore {
   }
 
   /** حساب فرعي نشط في الدليل بطبيعة محددة */
-  async account(org: string, id: string | null | undefined, nature: 'assets' | 'liabilities' | 'revenue' | null, label: string, em: EntityManager = this.db.manager) {
+  async account(org: string, id: string | null | undefined, nature: 'assets' | 'liabilities' | 'revenue' | 'expenses' | null, label: string, em: EntityManager = this.db.manager) {
     if (!id) return null;
     const [a] = await em.query('SELECT id, code, name, kind, nature, is_active FROM acc_accounts WHERE organization_id = $1 AND id = $2', [org, id]);
     if (!a) throw new BadRequestException(`${label}: الحساب غير موجود في الدليل`);
     if (a.kind !== 'sub') throw new BadRequestException(`${label}: الحساب ${a.code} ليس حسابًا فرعيًا`);
     if (!a.is_active) throw new BadRequestException(`${label}: الحساب ${a.code} موقوف`);
     if (nature && a.nature !== nature) {
-      const names = { assets: 'الأصول', liabilities: 'الخصوم', revenue: 'الإيرادات' };
+      const names = { assets: 'الأصول', liabilities: 'الخصوم', revenue: 'الإيرادات', expenses: 'المصروفات' };
       throw new BadRequestException(`${label}: يجب أن يكون الحساب من ${names[nature]}`);
     }
     return a as { id: string; code: string; name: string };
   }
 
   /** حساب تحليلي (مركز تكلفة) فرعي نشط */
+  /** موظف المبيعات: مستخدم نشط في الشركة نفسها */
+  async salesperson(org: string, id: string | null | undefined, em: EntityManager = this.db.manager) {
+    if (!id) return null;
+    const [u] = await em.query('SELECT id, full_name AS "fullName" FROM users WHERE organization_id = $1 AND id = $2 AND is_active', [org, id]);
+    if (!u) throw new BadRequestException('موظف المبيعات غير موجود أو موقوف');
+    return u as { id: string; fullName: string };
+  }
+
   async analytic(org: string, id: string | null | undefined, em: EntityManager = this.db.manager) {
     if (!id) return null;
     const [a] = await em.query('SELECT id, code, name, kind, is_active FROM acc_analytic_accounts WHERE organization_id = $1 AND id = $2', [org, id]);
@@ -202,9 +210,10 @@ export class BillingCore {
       missing.push(...addressProblems(s.address, 'الشركة'));
     }
     const today = blToday();
+    const now = modeOn(s, today);
     const vat = {
-      effectiveFrom: s.vatEffectiveFrom, activeToday: modeOn(s, today) === 'registered' || modeOn(s, today) === 'integrated',
-      note: s.vatEffectiveFrom && modeOn(s, today) === 'unregistered' && s.mode !== 'unregistered'
+      effectiveFrom: s.vatEffectiveFrom, activeToday: now === 'registered' || now === 'integrated',
+      note: s.vatEffectiveFrom && now === 'unregistered' && s.mode !== 'unregistered'
         ? `التسجيل في الضريبة ينفذ في ${s.vatEffectiveFrom}، فالفواتير قبله فواتير عادية بلا ضريبة` : null,
     };
     return { ready: !missing.length, missing, vat };
@@ -218,14 +227,16 @@ export class BillingCore {
   /** القوائم المرجعية لشاشات النظام */
   async lookups(org: string) {
     const s = await this.settings(org);
-    const [accounts, analytics, categories, cash] = await Promise.all([
-      this.db.query(`SELECT id, code, name, nature FROM acc_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active AND nature IN ('assets', 'liabilities', 'revenue') ORDER BY code`, [org]),
+    const [accounts, analytics, categories, cash, users] = await Promise.all([
+      this.db.query(`SELECT id, code, name, nature FROM acc_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active AND nature IN ('assets', 'liabilities', 'revenue', 'expenses') ORDER BY code`, [org]),
       this.db.query(`SELECT id, code, name FROM acc_analytic_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active ORDER BY code`, [org]).catch(() => []),
       this.db.query(`SELECT id, name FROM acc_partner_categories WHERE organization_id = $1 AND behavior = 'customer' ORDER BY sort_order, name`, [org]).catch(() => []),
-      this.db.query(`SELECT id, name, kind, bank_name AS "bankName", CASE WHEN kind = 'bank' THEN iban END AS iban FROM acc_cash_accounts WHERE organization_id = $1 AND is_active ORDER BY kind, name`, [org]),
+      this.db.query(`SELECT id, name, kind, bank_name AS "bankName", CASE WHEN kind = 'bank' AND iban IS NOT NULL THEN '…' || right(iban, 4) END AS iban FROM acc_cash_accounts WHERE organization_id = $1 AND is_active ORDER BY kind, name`, [org]),
+      this.db.query(`SELECT id, full_name AS "fullName" FROM users WHERE organization_id = $1 AND is_active ORDER BY full_name`, [org]),
     ]);
     return {
-      settings: s, readiness: this.readiness(s), effectiveMode: modeOn(s, blToday()), accounts, analytics, partnerCategories: categories, cashAccounts: cash,
+      settings: s, readiness: this.readiness(s), effectiveMode: modeOn(s, blToday()), accounts, analytics, partnerCategories: categories, cashAccounts: cash, users,
+      paymentTerms: PAYMENT_TERMS, followupKinds: FOLLOWUP_KINDS, quoteStatus: QUOTE_STATUS, writeoffStatus: WRITEOFF_STATUS,
       modes: BILLING_MODES, idTypes: ID_TYPES, sellerIdTypes: SELLER_ID_TYPES, vatCategories: VAT_CATEGORIES,
       vatReasons: Object.entries(VAT_REASONS).map(([code, r]) => ({ code, ...r })), itemKinds: ITEM_KINDS, customerKinds: CUSTOMER_KINDS,
       docKinds: DOC_KINDS, docTypes: DOC_TYPES, docStatus: DOC_STATUS, noteReasons: NOTE_REASONS,

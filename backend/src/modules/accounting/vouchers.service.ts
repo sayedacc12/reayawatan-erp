@@ -2,11 +2,12 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Brackets, DataSource, EntityManager, In } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { Organization, Role } from '../../core/entities';
-import { AccCore, cents, fromCents, VOUCHER_LABEL } from './acc-core.service';
+import { FileStore } from '../../core/files/file-store.service';
+import { AccCore, cents, fromCents, today, VOUCHER_LABEL } from './acc-core.service';
 import { LineDto, RequestDecisionDto, VoucherDecisionDto, VoucherDto, VoucherRequestDto, VoucherStagesDto } from './accounting.dto';
 import { ACC_PERMISSIONS as P } from './accounting.manifest';
 import {
-  CashAccount, JournalEntry, Voucher, VoucherAction, VoucherKind, VoucherMethod, VoucherSource, VoucherStage, VoucherStatus,
+  CashAccount, JournalEntry, Voucher, VoucherAction, VoucherFile, VoucherKind, VoucherMethod, VoucherSource, VoucherStage, VoucherStatus,
   Partner,
 } from './entities/accounting.entity';
 
@@ -22,14 +23,30 @@ import { EntriesService } from './entries.service';
 import { tafqeetSar } from './tafqeet';
 
 export const VOUCHER_STATUS_AR: Record<VoucherStatus, string> = {
-  draft: 'مسودة', pending: 'قيد الاعتماد', returned: 'معاد للتعديل', approved: 'معتمد ومرحّل', rejected: 'مرفوض', cancelled: 'ملغي',
+  draft: 'مسودة', pending: 'قيد الاعتماد', returned: 'معاد للتعديل', completing: 'بانتظار إتمام الصرف', approved: 'معتمد ومرحّل', rejected: 'مرفوض', cancelled: 'ملغي',
 };
 const METHOD_AR = { cash: 'نقدًا', transfer: 'حوالة بنكية', cheque: 'شيك', card: 'شبكة / بطاقة', credit: 'آجل' } as const;
 const ACTION_AR: Record<string, string> = {
   create: 'إنشاء السند', update: 'تعديل السند', submit: 'إرسال للاعتماد', approve: 'موافقة', final: 'اعتماد نهائي وترحيل القيد',
   reject: 'رفض', return: 'إرجاع للتعديل', request_draft: 'طلب إعادة للمسودة', request_cancel: 'طلب إلغاء',
   request_rejected: 'رفض الطلب', to_draft: 'إعادة للمسودة وعكس القيد', cancel: 'إلغاء السند',
+  final_wait: 'اعتماد نهائي، بانتظار إتمام الصرف', complete: 'إتمام الصرف وترحيل القيد',
+  no_doc_on: 'تعليم: لا يوجد مستند إتمام صرف', no_doc_off: 'إلغاء علامة «لا يوجد مستند إتمام صرف»',
+  attach: 'إرفاق ملف', detach: 'حذف مرفق',
+  request_amend: 'طلب تعديل السند بقيد عكسي', amend: 'تعديل بقيد عكسي: إلغاء السند وإنشاء سند جديد', amended_from: 'إنشاء السند مسودة من سند معتمد عُدِّل بقيد عكسي',
 };
+/**
+ * سندات القبض التي تُعدَّل بعد اعتمادها بقيد عكسي وسند جديد: المنشأة يدويًا في النظام المالي فقط.
+ * سندات القبض الصادرة من أنظمة أخرى (المتجر، الفوترة، المساهمات، العضويات، الاتصالات...) يملكها نظامها المصدر وتُصحح منه.
+ */
+export const AMENDABLE_RECEIPT_SOURCES: VoucherSource[] = ['manual', 'opportunity'];
+const AMENDED_LABEL = 'ملغي، وعُدِّل بقيد عكسي';
+const REVERSED_LABEL = 'ملغي بقيد عكسي';
+const statusLabel = (v: Voucher) => v.amendedToId ? AMENDED_LABEL : v.status === 'cancelled' && v.reversalEntryId ? REVERSED_LABEL : VOUCHER_STATUS_AR[v.status];
+/** السندات التي لم يكتمل أثرها في القيود بعد (تمنع إغلاق الشهر وتظهر في متابعة الترحيل) */
+export const OPEN_VOUCHER_STATUSES: VoucherStatus[] = ['draft', 'pending', 'returned', 'completing'];
+const MAX_ATTACHMENTS = 10;
+const FILE_KIND_AR = { attachment: 'مرفق', completion: 'مستند إتمام الصرف' } as const;
 
 export interface VoucherFilters { status?: VoucherStatus; q?: string; dateFrom?: string; dateTo?: string; mine?: boolean }
 
@@ -40,7 +57,7 @@ export interface VoucherFilters { status?: VoucherStatus; q?: string; dateFrom?:
  */
 @Injectable()
 export class VouchersService {
-  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService) {}
+  constructor(private readonly db: DataSource, private readonly core: AccCore, private readonly entries: EntriesService, private readonly files: FileStore) {}
 
   private readonly listeners = new Map<VoucherSource, VoucherListener>();
   private readonly guards = new Map<VoucherSource, VoucherGuard>();
@@ -63,6 +80,11 @@ export class VouchersService {
 
   private managePerm(kind: VoucherKind) {
     return kind === 'receipt' ? P.receipts : P.payments;
+  }
+
+  /** سند قبض منشأ في النظام المالي (لا يملكه نظام مصدر آخر)، فيُعدَّل بعد اعتماده بقيد عكسي وسند جديد */
+  private amendable(v: Voucher) {
+    return v.kind === 'receipt' && AMENDABLE_RECEIPT_SOURCES.includes(v.sourceType) && !v.customLines;
   }
 
   private assertManage(actor: OrgUser, kind: VoucherKind) {
@@ -150,8 +172,11 @@ export class VouchersService {
       return {
         id: v.id, serial: v.serial, voucherDate: v.voucherDate, partyName: v.partyName, amount: v.amount, purpose: v.purpose,
         method: v.method, methodLabel: METHOD_AR[v.method], cashAccountName: v.cashAccount?.name ?? '', counterAccount: v.counterAccount ? `${v.counterAccount.code} ${v.counterAccount.name}` : '',
-        status: v.status, statusLabel: VOUCHER_STATUS_AR[v.status], stageName: stage?.name ?? null, requestKind: v.requestKind,
+        status: v.status, statusLabel: statusLabel(v), stageName: stage?.name ?? null, requestKind: v.requestKind,
+        amended: !!v.amendedToId, amendedFrom: !!v.amendedFromId,
+        noCompletionDoc: v.kind === 'payment' && v.noCompletionDoc,
         awaitingMe: (v.status === 'pending' && this.canDecideStage(actor, stage, roles))
+          || (v.status === 'completing' && actor.permissions.includes(P.payments))
           || (!!v.requestKind && v.kind === 'receipt' && actor.permissions.includes(P.approveReceiptCancel) && v.requestById !== actor.id),
         createdByName: v.createdByName,
       };
@@ -178,19 +203,28 @@ export class VouchersService {
       relations: { fiscalYear: true, cashAccount: { glAccount: true }, counterAccount: true, partner: true },
     });
     if (!v) throw new NotFoundException('السند غير موجود');
-    const [stages, roles, actions, orgRow, entries] = await Promise.all([
+    const [stages, roles, actions, orgRow, entries, files, settings] = await Promise.all([
       this.stages(org, v.kind), this.roleIds(actor),
-      this.db.getRepository(VoucherAction).find({ where: { voucherId: v.id }, order: { createdAt: 'ASC' } }),
+      this.db.getRepository(VoucherAction).find({ where: { voucherId: v.id, organizationId: org }, order: { createdAt: 'ASC' } }),
       this.db.getRepository(Organization).findOneOrFail({ where: { id: org } }),
-      this.db.getRepository(JournalEntry).find({ where: { voucherId: v.id }, order: { entryNo: 'ASC' } }),
+      this.db.getRepository(JournalEntry).find({ where: { voucherId: v.id, organizationId: org }, order: { entryNo: 'ASC' } }),
+      this.db.getRepository(VoucherFile).find({ where: { voucherId: v.id, organizationId: org }, order: { createdAt: 'ASC' } }),
+      this.core.settings(org),
     ]);
     const analyticIds = v.analytic.map((a) => a.analyticId);
     const names: { id: string; code: string; name: string }[] = analyticIds.length
       ? await this.db.query('SELECT id, code, name FROM acc_analytic_accounts WHERE id = ANY($1)', [analyticIds]) : [];
     const stage = stages.find((s) => s.id === v.currentStageId);
+    const linkIds = [v.amendedFromId, v.amendedToId].filter(Boolean) as string[];
+    const links = linkIds.length ? await this.db.getRepository(Voucher).find({ where: { id: In(linkIds), organizationId: org } }) : [];
+    const link = (lid: string | null) => {
+      const x = lid ? links.find((l) => l.id === lid) : null;
+      return x ? { id: x.id, serial: x.serial, status: x.status, statusLabel: VOUCHER_STATUS_AR[x.status] } : null;
+    };
     const manage = actor.permissions.includes(this.managePerm(v.kind));
     const finalApprover = this.isFinalApprover(actor, stages, roles);
     const editable = v.status === 'draft' || v.status === 'returned';
+    const isPayment = v.kind === 'payment';
     return {
       id: v.id, kind: v.kind, kindLabel: VOUCHER_LABEL[v.kind], serial: v.serial, fiscalYear: v.fiscalYear?.name, voucherDate: v.voucherDate,
       partyName: v.partyName, partnerId: v.partnerId, partnerName: v.partner?.name ?? null,
@@ -201,11 +235,21 @@ export class VouchersService {
       cashGl: v.cashAccount?.glAccount ? `${v.cashAccount.glAccount.code} ${v.cashAccount.glAccount.name}` : '',
       counterAccountId: v.counterAccountId, counterAccountCode: v.counterAccount?.code, counterAccountName: v.counterAccount?.name,
       analytic: v.analytic.map((a) => ({ ...a, code: names.find((n) => n.id === a.analyticId)?.code ?? '', name: names.find((n) => n.id === a.analyticId)?.name ?? '' })),
-      status: v.status, statusLabel: VOUCHER_STATUS_AR[v.status],
+      status: v.status, statusLabel: statusLabel(v),
+      amendedFrom: link(v.amendedFromId), amendedTo: link(v.amendedToId), reversalEntryId: v.reversalEntryId,
+      amendable: this.amendable(v),
       stages: stages.map((s) => ({ id: s.id, name: s.name, instructions: s.instructions })), currentStageId: v.currentStageId, stageName: stage?.name ?? null,
       request: v.requestKind && { kind: v.requestKind, byName: v.requestByName, reason: v.requestReason, at: v.requestAt },
-      entries: entries.map((e) => ({ id: e.id, entryNo: e.entryNo, status: e.status, cancelReason: e.cancelReason, postedAt: e.postedAt, cancelledAt: e.cancelledAt })),
+      entries: entries.map((e) => ({ id: e.id, entryNo: e.entryNo, status: e.status, reversal: !!e.reversesEntryId, cancelReason: e.cancelReason, postedAt: e.postedAt, cancelledAt: e.cancelledAt })),
       entryId: v.entryId, approvedAt: v.approvedAt, createdByName: v.createdByName, createdAt: v.createdAt,
+      noCompletionDoc: isPayment && v.noCompletionDoc, completedAt: v.completedAt,
+      /** هل يمر السند بمرحلة إتمام الصرف قبل ترحيل قيده */
+      completionStage: v.status === 'completing' || !!v.completedAt
+        || (isPayment && v.method !== 'credit' && !v.noCompletionDoc && settings.paymentCompletion && ['draft', 'returned', 'pending'].includes(v.status)),
+      files: files.map((x) => ({
+        id: x.id, kind: x.kind, kindLabel: FILE_KIND_AR[x.kind], name: x.fileName, mime: x.fileMime, size: x.fileSize, note: x.note,
+        uploadedByName: x.uploadedByName, at: x.createdAt,
+      })),
       lockedSource: v.sourceType === 'assets' || v.sourceType === 'procurement' || v.sourceType === 'billing',
       lines: v.customLines ? await this.linesView(v.customLines) : null,
       organization: { name: orgRow.name, taxNumber: (orgRow as Organization & { taxNumber?: string | null }).taxNumber ?? null },
@@ -215,10 +259,18 @@ export class VouchersService {
         submit: editable && manage,
         decide: v.status === 'pending' && this.canDecideStage(actor, stage, roles),
         approveDirect: editable && !stages.length && actor.permissions.includes(P.approveVouchers),
-        cancelDraft: editable && manage,
-        request: v.status === 'approved' && !v.requestKind
+        cancelDraft: editable && manage && !v.amendedFromId,
+        request: (v.status === 'approved' || (v.status === 'completing' && isPayment)) && !v.requestKind
           && (v.kind === 'receipt' ? actor.permissions.includes(P.cancel) : finalApprover),
+        /** تعديل سند القبض المعتمد بقيد عكسي وسند جديد (طلب يعتمده مستخدم آخر) */
+        amend: v.status === 'approved' && !v.requestKind && this.amendable(v) && actor.permissions.includes(P.amendReceipts),
+        /** إعادة سند القبض اليدوي للمسودة برقمه لم تعد متاحة: يُعدَّل بقيد عكسي بدلًا منها */
+        toDraft: !(v.kind === 'receipt' && this.amendable(v)),
         decideRequest: !!v.requestKind && actor.permissions.includes(P.approveReceiptCancel) && v.requestById !== actor.id,
+        complete: v.status === 'completing' && manage,
+        setNoCompletion: isPayment && v.method !== 'credit' && manage && editable,
+        attach: manage && (editable || v.status === 'completing') && files.filter((x) => x.kind === 'attachment').length < MAX_ATTACHMENTS,
+        removeFile: manage && editable,
       },
     };
   }
@@ -265,7 +317,7 @@ export class VouchersService {
   }
 
   /** الشريك المسجل يحدد الحساب المقابل من ملفه تلقائيًا (حساب العميل أو المورد في الدليل) */
-  private async fields(em: EntityManager, org: string, dto: VoucherDto) {
+  private async fields(em: EntityManager, org: string, kind: VoucherKind, dto: VoucherDto) {
     let counterAccountId = dto.counterAccountId ?? null;
     if (dto.partnerId) {
       const p = await em.getRepository(Partner).findOne({ where: { id: dto.partnerId, organizationId: org } });
@@ -278,6 +330,7 @@ export class VouchersService {
       purpose: dto.purpose, sourceType: dto.sourceType ?? 'manual', sourceRef: dto.sourceRef ?? null, projectName: dto.projectName ?? null,
       method: dto.method, methodRef: dto.methodRef ?? null, cashAccountId: dto.cashAccountId, counterAccountId,
       analytic: (dto.analytic ?? []).map((a) => ({ analyticId: a.analyticId, percent: a.percent })),
+      noCompletionDoc: kind === 'payment' && !!dto.noCompletionDoc,
     };
   }
 
@@ -295,7 +348,7 @@ export class VouchersService {
     const org = actor.organizationId;
     const year = await this.core.assertWritable(org, dto.voucherDate, em);
     await this.entries.assertNoApprovedInventory(em, year);
-    const f = await this.fields(em, org, dto);
+    const f = await this.fields(em, org, kind, dto);
     await this.buildLines(em, org, kind, f);
     // الرقم يُحجز عند الإنشاء ولا يُعاد استخدامه أبدًا (يبقى ولو أُلغي السند)
     const serial = await this.entries.reserveSerial(em, year, kind);
@@ -343,10 +396,11 @@ export class VouchersService {
       if (v.sourceType === 'procurement') throw new ConflictException('هذا السند سداد لفاتورة مورد صادر من مستحقات الموردين، ولا يُعدَّل. يمكن إرساله للاعتماد أو إلغاؤه وإنشاء غيره');
       const year = await this.core.assertWritable(org, dto.voucherDate, em);
       if (year.id !== v.fiscalYearId) throw new BadRequestException('لا يمكن نقل السند إلى سنة مالية أخرى، لأن رقمه محجوز في سنته');
-      const f = await this.fields(em, org, dto);
+      const f = await this.fields(em, org, v.kind, dto);
       await this.buildLines(em, org, v.kind, f);
-      await em.getRepository(Voucher).update({ id }, f);
+      await em.getRepository(Voucher).update({ id, organizationId: org }, f);
       await this.log(em, actor, v, 'update');
+      if (f.noCompletionDoc !== v.noCompletionDoc) await this.log(em, actor, v, f.noCompletionDoc ? 'no_doc_on' : 'no_doc_off');
     });
     return this.get(actor, id);
   }
@@ -365,11 +419,15 @@ export class VouchersService {
         if (!actor.permissions.includes(P.approveVouchers)) {
           throw new ForbiddenException('لم تُعرَّف مراحل اعتماد لهذا النوع، واعتماد السند مباشرة يحتاج صلاحية اعتماد السندات');
         }
+        // السند البديل في التعديل بقيد عكسي يعتمده مستخدم غير صاحب طلب التعديل (فصل المهام)
+        if (v.amendedFromId && v.createdById === actor.id) {
+          throw new ForbiddenException('هذا السند بديل لسند قبض عُدِّل بقيد عكسي، ويعتمده مستخدم غير صاحب طلب التعديل');
+        }
         await this.log(em, actor, v, 'submit');
         await this.finalize(em, actor, v, null);
         return;
       }
-      await em.getRepository(Voucher).update({ id }, { status: 'pending', currentStageId: stages[0].id });
+      await em.getRepository(Voucher).update({ id, organizationId: org }, { status: 'pending', currentStageId: stages[0].id });
       await this.log(em, actor, v, 'submit', null, stages[0].name);
     });
     return this.get(actor, id);
@@ -387,15 +445,15 @@ export class VouchersService {
       if (dto.decision !== 'approve' && !dto.note) throw new BadRequestException(dto.decision === 'reject' ? 'اكتب سبب الرفض' : 'اكتب سبب الإرجاع');
       const repo = em.getRepository(Voucher);
       if (dto.decision === 'reject') {
-        await repo.update({ id }, { status: 'rejected', currentStageId: null });
+        await repo.update({ id, organizationId: org }, { status: 'rejected', currentStageId: null });
         await this.log(em, actor, v, 'reject', dto.note ?? null, stage?.name ?? null);
         await this.notify(em, id);
       } else if (dto.decision === 'return') {
-        await repo.update({ id }, { status: 'returned', currentStageId: null });
+        await repo.update({ id, organizationId: org }, { status: 'returned', currentStageId: null });
         await this.log(em, actor, v, 'return', dto.note ?? null, stage?.name ?? null);
         await this.notify(em, id);
       } else if (idx >= 0 && idx < stages.length - 1) {
-        await repo.update({ id }, { currentStageId: stages[idx + 1].id });
+        await repo.update({ id, organizationId: org }, { currentStageId: stages[idx + 1].id });
         await this.log(em, actor, v, 'approve', dto.note ?? null, stage.name);
       } else {
         await this.log(em, actor, v, 'approve', dto.note ?? null, stage?.name ?? null);
@@ -405,8 +463,29 @@ export class VouchersService {
     return this.get(actor, id);
   }
 
-  /** الاعتماد النهائي: قيد يومية مرحّل برقم السند */
+  /**
+   * هل يحتاج سند الصرف مرحلة «إتمام الصرف» (إرفاق مستند البنك) قبل ترحيل قيده؟
+   * لا يحتاجها سند القبض، ولا سند الصرف الآجل (لا خروج للنقد فيه)، ولا السند المعلَّم بـ«لا يوجد مستند إتمام صرف»،
+   * ولا سندات الشركة التي أوقفت المرحلة من الإعدادات.
+   */
+  private async needsCompletion(em: EntityManager, v: Voucher) {
+    if (v.kind !== 'payment' || v.method === 'credit' || v.noCompletionDoc) return false;
+    return (await this.core.settings(v.organizationId, em)).paymentCompletion;
+  }
+
+  /** الاعتماد النهائي: قيد يومية مرحّل برقم السند، أو انتظار إتمام الصرف إن كان السند يحتاج مستند البنك */
   private async finalize(em: EntityManager, actor: OrgUser, v: Voucher, stageName: string | null) {
+    await this.core.assertWritable(v.organizationId, v.voucherDate, em);
+    if (await this.needsCompletion(em, v)) {
+      await em.getRepository(Voucher).update({ id: v.id, organizationId: v.organizationId }, { status: 'completing', currentStageId: null, approvedAt: new Date() });
+      await this.log(em, actor, v, 'final_wait', 'يُرحَّل القيد بعد إرفاق مستند يؤكد الصرف من البنك', stageName);
+      return;
+    }
+    await this.post(em, actor, v, stageName, 'final');
+  }
+
+  /** ترحيل قيد السند برقمه وإبلاغ الوحدة المصدر بأن السند صار معتمدًا */
+  private async post(em: EntityManager, actor: OrgUser, v: Voucher, stageName: string | null, action: 'final' | 'complete') {
     const year = await this.core.assertWritable(v.organizationId, v.voucherDate, em);
     const lines: LineDto[] = v.customLines
       ? v.customLines.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, label: l.label ?? undefined, partnerId: l.partnerId ?? undefined, analytic: l.analytic ?? [] }))
@@ -414,9 +493,114 @@ export class VouchersService {
     const entry = await this.entries.createVoucherEntry(em, actor, year, v.kind, { id: v.id, serial: v.serial }, {
       documentDate: v.voucherDate, description: `${VOUCHER_LABEL[v.kind]} رقم ${v.serial}: ${v.purpose}`, counterparty: v.partyName,
     }, lines, v.method !== 'credit');
-    await em.getRepository(Voucher).update({ id: v.id }, { status: 'approved', currentStageId: null, entryId: entry.id, approvedAt: new Date() });
-    await this.log(em, actor, v, 'final', `القيد رقم ${entry.entryNo}`, stageName);
+    const now = new Date();
+    await em.getRepository(Voucher).update({ id: v.id, organizationId: v.organizationId }, {
+      status: 'approved', currentStageId: null, entryId: entry.id,
+      ...(action === 'final' ? { approvedAt: now } : { completedAt: now }),
+    });
+    await this.log(em, actor, v, action, `القيد رقم ${entry.entryNo}`, stageName);
     await this.notify(em, v.id);
+  }
+
+  // ---------------- إتمام الصرف والمرفقات ----------------
+
+  /**
+   * إتمام الصرف: يُرفق المحاسب مستندًا يؤكد الصرف من البنك (إشعار حوالة أو كشف أو صورة شيك مصروف)،
+   * وعندها فقط يصير السند قيد يومية مرحّلًا يظهر أثره في الدليل المحاسبي ودفتر اليومية.
+   */
+  async complete(actor: OrgUser, id: string, file: Express.Multer.File | undefined, note: string | null) {
+    const org = actor.organizationId;
+    const text = note?.trim() ? note.trim().slice(0, 500) : null;
+    // تحقق مبدئي قبل حفظ الملف على القرص
+    const pre = await this.db.getRepository(Voucher).findOne({ where: { id, organizationId: org } });
+    if (!pre) throw new NotFoundException('السند غير موجود');
+    this.assertManage(actor, pre.kind);
+    if (pre.status !== 'completing') throw new ConflictException('السند لا ينتظر إتمام الصرف');
+    const saved = await this.files.save(`acc-vouchers/${org}`, file, 'مستند إتمام الصرف');
+    try {
+      await this.db.transaction(async (em) => {
+        const v = await this.load(em, org, id);
+        if (v.status !== 'completing') throw new ConflictException('السند لا ينتظر إتمام الصرف');
+        await em.getRepository(VoucherFile).save(em.create(VoucherFile, {
+          organizationId: org, voucherId: v.id, kind: 'completion', fileKey: saved.key, fileName: saved.name, fileMime: saved.mime,
+          fileSize: file?.size ?? 0, note: text, uploadedById: actor.id, uploadedByName: actor.fullName,
+        }));
+        await this.post(em, actor, v, null, 'complete');
+      });
+    } catch (e) {
+      await this.files.remove(saved.key).catch(() => undefined);
+      throw e;
+    }
+    return this.get(actor, id);
+  }
+
+  /** علامة «لا يوجد مستند إتمام صرف»: تُحدد قبل الاعتماد النهائي، فيُرحَّل القيد مباشرة بعده */
+  async setNoCompletion(actor: OrgUser, id: string, value: boolean) {
+    const org = actor.organizationId;
+    await this.db.transaction(async (em) => {
+      const v = await this.load(em, org, id);
+      if (v.kind !== 'payment') throw new BadRequestException('هذه العلامة لسندات الصرف فقط');
+      this.assertManage(actor, v.kind);
+      // تُحدد والسند مسودة أو معاد للتعديل فقط، حتى يرى كل المعتمدين السند بعلامته كما هي
+      if (!['draft', 'returned'].includes(v.status)) throw new ConflictException('تُحدد العلامة والسند مسودة أو معاد للتعديل، قبل إرساله للاعتماد');
+      if (v.method === 'credit') throw new BadRequestException('السند الآجل لا يمر بمرحلة إتمام الصرف');
+      if (v.noCompletionDoc === value) return;
+      await em.getRepository(Voucher).update({ id, organizationId: org }, { noCompletionDoc: value });
+      await this.log(em, actor, v, value ? 'no_doc_on' : 'no_doc_off');
+    });
+    return this.get(actor, id);
+  }
+
+  /** مرفق اختياري مع السند (فاتورة، عرض سعر، خطاب...) قبل إرساله للاعتماد أو أثناء انتظار إتمام الصرف */
+  async attach(actor: OrgUser, id: string, file: Express.Multer.File | undefined) {
+    const org = actor.organizationId;
+    const pre = await this.db.getRepository(Voucher).findOne({ where: { id, organizationId: org } });
+    if (!pre) throw new NotFoundException('السند غير موجود');
+    this.assertManage(actor, pre.kind);
+    const saved = await this.files.save(`acc-vouchers/${org}`, file, 'المرفق');
+    try {
+      await this.db.transaction(async (em) => {
+        const v = await this.load(em, org, id);
+        if (!['draft', 'returned', 'completing'].includes(v.status)) throw new ConflictException('تُضاف المرفقات والسند مسودة أو معاد للتعديل أو بانتظار إتمام الصرف');
+        const n = await em.count(VoucherFile, { where: { organizationId: org, voucherId: v.id, kind: 'attachment' } });
+        if (n >= MAX_ATTACHMENTS) throw new BadRequestException(`الحد الأعلى ${MAX_ATTACHMENTS} مرفقات للسند`);
+        await em.getRepository(VoucherFile).save(em.create(VoucherFile, {
+          organizationId: org, voucherId: v.id, kind: 'attachment', fileKey: saved.key, fileName: saved.name, fileMime: saved.mime,
+          fileSize: file?.size ?? 0, note: null, uploadedById: actor.id, uploadedByName: actor.fullName,
+        }));
+        await this.log(em, actor, v, 'attach', saved.name);
+      });
+    } catch (e) {
+      await this.files.remove(saved.key).catch(() => undefined);
+      throw e;
+    }
+    return this.get(actor, id);
+  }
+
+  /** حذف مرفق اختياري: والسند مسودة أو معاد للتعديل فقط. مستند إتمام الصرف لا يُحذف */
+  async removeFile(actor: OrgUser, id: string, fileId: string) {
+    const org = actor.organizationId;
+    let key = '';
+    await this.db.transaction(async (em) => {
+      const v = await this.load(em, org, id);
+      this.assertManage(actor, v.kind);
+      const f = await em.getRepository(VoucherFile).findOne({ where: { id: fileId, voucherId: v.id, organizationId: org } });
+      if (!f) throw new NotFoundException('المرفق غير موجود');
+      if (f.kind !== 'attachment') throw new ConflictException('مستند إتمام الصرف لا يُحذف');
+      if (v.status !== 'draft' && v.status !== 'returned') throw new ConflictException('يُحذف المرفق والسند مسودة أو معاد للتعديل فقط');
+      await em.getRepository(VoucherFile).delete({ id: f.id, organizationId: org });
+      await this.log(em, actor, v, 'detach', f.fileName);
+      key = f.fileKey;
+    });
+    await this.files.remove(key).catch(() => undefined);
+    return this.get(actor, id);
+  }
+
+  async openFile(actor: OrgUser, id: string, fileId: string) {
+    const org = actor.organizationId;
+    const f = await this.db.getRepository(VoucherFile).findOne({ where: { id: fileId, voucherId: id, organizationId: org } });
+    if (!f) throw new NotFoundException('المرفق غير موجود');
+    return { stream: this.files.open(f.fileKey), mime: f.fileMime, name: f.fileName };
   }
 
   // ---------------- الإعادة للمسودة والإلغاء ----------------
@@ -429,14 +613,42 @@ export class VouchersService {
       if (v.status === 'draft' || v.status === 'returned') {
         this.assertManage(actor, v.kind);
         if (dto.kind !== 'cancel') throw new ConflictException('السند مسودة بالفعل');
-        await em.getRepository(Voucher).update({ id }, { status: 'cancelled' });
+        // السند البديل في تعديل سند قبض لا يُلغى منفردًا، حتى لا يصير التعديل المعتمد إلغاءً لتحصيل بلا اعتماد ثانٍ
+        if (v.amendedFromId) {
+          throw new ConflictException('هذا السند بديل لسند قبض عُدِّل بقيد عكسي، فلا يُلغى وهو مسودة. عدّله وأرسله للاعتماد، وإن لزم إلغاء التحصيل فاطلب إلغاءه بعد اعتماده باعتماد ثنائي');
+        }
+        await em.getRepository(Voucher).update({ id, organizationId: org }, { status: 'cancelled' });
         await this.log(em, actor, v, 'cancel', dto.reason);
         await this.notify(em, id);
         return;
       }
-      if (v.status !== 'approved') throw new ConflictException('لا يُعاد للمسودة أو يُلغى إلا السند المعتمد أو المسودة');
+      if (v.status !== 'approved' && !(v.status === 'completing' && v.kind === 'payment')) {
+        throw new ConflictException('لا يُعاد للمسودة أو يُلغى إلا السند المعتمد أو المسودة');
+      }
       if (v.requestKind) throw new ConflictException('على السند طلب معلق بالفعل');
-      await this.core.assertWritable(org, v.voucherDate, em);
+      if (dto.kind === 'amend') {
+        if (!this.amendable(v)) {
+          throw new ConflictException(v.kind === 'payment'
+            ? 'التعديل بقيد عكسي لسندات القبض فقط'
+            : 'هذا السند صادر من نظام آخر، ويُصحح من نظامه المصدر لا من النظام المالي');
+        }
+        if (v.status !== 'approved') throw new ConflictException('يُعدَّل بقيد عكسي سند القبض المعتمد والمرحّل فقط');
+        if (!actor.permissions.includes(P.amendReceipts)) throw new ForbiddenException('ليست لديك صلاحية تعديل سندات القبض المعتمدة');
+        await this.guards.get(v.sourceType)?.(em, v);
+        // يُتحقق من وجود فترة مفتوحة للقيد العكسي عند الطلب، حتى لا يعتمده المستخدم الآخر ثم يتعذر التنفيذ
+        await this.reversalDate(em, v);
+        await em.getRepository(Voucher).update({ id, organizationId: org }, {
+          requestKind: 'amend', requestById: actor.id, requestByName: actor.fullName, requestReason: dto.reason, requestAt: new Date(),
+        });
+        await this.log(em, actor, v, 'request_amend', dto.reason);
+        return;
+      }
+      if (dto.kind === 'draft' && v.kind === 'receipt' && this.amendable(v)) {
+        throw new ConflictException('سند القبض المعتمد لا يُعاد للمسودة؛ يُعدَّل بقيد عكسي: يُلغى السند ويُنشأ سند جديد برقم جديد');
+      }
+      // إلغاء سند القبض بقيد عكسي يُسجل في شهر مفتوح (شهر السند أو الشهر الحالي)، وما عداه يعكس القيد في شهره
+      if (v.kind === 'receipt' && dto.kind === 'cancel') await this.reversalDate(em, v);
+      else await this.core.assertWritable(org, v.voucherDate, em);
       await this.guards.get(v.sourceType)?.(em, v);
       if (v.kind === 'payment') {
         const stages = await this.stages(org, v.kind, em);
@@ -448,7 +660,7 @@ export class VouchersService {
       }
       // سند القبض: طلب يحتاج اعتمادًا ثانيًا من مستخدم آخر
       if (!actor.permissions.includes(P.cancel)) throw new ForbiddenException('ليست لديك صلاحية طلب إلغاء سندات القبض');
-      await em.getRepository(Voucher).update({ id }, {
+      await em.getRepository(Voucher).update({ id, organizationId: org }, {
         requestKind: dto.kind, requestById: actor.id, requestByName: actor.fullName, requestReason: dto.reason, requestAt: new Date(),
       });
       await this.log(em, actor, v, dto.kind === 'draft' ? 'request_draft' : 'request_cancel', dto.reason);
@@ -464,12 +676,13 @@ export class VouchersService {
       if (!actor.permissions.includes(P.approveReceiptCancel)) throw new ForbiddenException('ليست لديك صلاحية الاعتماد الثاني لإلغاء سندات القبض');
       if (v.requestById === actor.id) throw new ForbiddenException('الاعتماد الثاني يكون من مستخدم غير صاحب الطلب');
       if (dto.decision === 'reject') {
-        await em.getRepository(Voucher).update({ id }, { requestKind: null, requestById: null, requestByName: null, requestReason: null, requestAt: null });
+        await em.getRepository(Voucher).update({ id, organizationId: org }, { requestKind: null, requestById: null, requestByName: null, requestReason: null, requestAt: null });
         await this.log(em, actor, v, 'request_rejected', dto.note ?? null);
         return;
       }
       const reason = `${v.requestReason ?? ''} (طلب ${v.requestByName}، واعتمد ${actor.fullName})`;
-      await this.execute(em, actor, v, v.requestKind, reason);
+      if (v.requestKind === 'amend') await this.amend(em, actor, v, reason);
+      else await this.execute(em, actor, v, v.requestKind, reason);
     });
     return this.get(actor, id);
   }
@@ -477,12 +690,83 @@ export class VouchersService {
   /** عكس القيد (يبقى رقمه ويظهر ملغيًا) ثم إعادة السند للمسودة أو إلغاؤه */
   private async execute(em: EntityManager, actor: OrgUser, v: Voucher, kind: 'draft' | 'cancel', reason: string) {
     await this.guards.get(v.sourceType)?.(em, v);
+    if (kind === 'cancel' && v.kind === 'receipt' && v.entryId) {
+      // إلغاء سند القبض المعتمد: قيد عكسي جديد مرحّل، والقيد الأصلي يبقى مرحّلًا بلا علامة «ملغي». القيدان مقفلان لأنهما ناتجان عن السند
+      const date = await this.reversalDate(em, v);
+      const original = await em.getRepository(JournalEntry).findOneOrFail({ where: { id: v.entryId, organizationId: v.organizationId } });
+      const reversal = await this.entries.createReversalEntry(em, actor, v.entryId, date,
+        `قيد عكسي لإلغاء سند القبض رقم ${v.serial} (القيد رقم ${original.entryNo}). ${reason}`.slice(0, 1000));
+      await em.getRepository(Voucher).update({ id: v.id, organizationId: v.organizationId }, {
+        status: 'cancelled', reversalEntryId: reversal.id, currentStageId: null,
+        requestKind: null, requestById: null, requestByName: null, requestReason: null, requestAt: null,
+      });
+      await this.log(em, actor, v, 'cancel', `القيد العكسي رقم ${reversal.entryNo}. ${reason}`.slice(0, 1000));
+      await this.notify(em, v.id);
+      return;
+    }
     if (v.entryId) await this.entries.reverseVoucherEntry(em, actor, v.entryId, `إلغاء سند: ${VOUCHER_LABEL[v.kind]} رقم ${v.serial}. ${reason}`);
-    await em.getRepository(Voucher).update({ id: v.id }, {
-      status: kind === 'draft' ? 'draft' : 'cancelled', entryId: null, currentStageId: null, approvedAt: null,
+    await em.getRepository(Voucher).update({ id: v.id, organizationId: v.organizationId }, {
+      status: kind === 'draft' ? 'draft' : 'cancelled', entryId: null, currentStageId: null, approvedAt: null, completedAt: null,
       requestKind: null, requestById: null, requestByName: null, requestReason: null, requestAt: null,
     });
     await this.log(em, actor, v, kind === 'draft' ? 'to_draft' : 'cancel', reason);
+    await this.notify(em, v.id);
+  }
+
+  /** تاريخ القيد العكسي: تاريخ السند الأصلي إن كان شهره مفتوحًا، وإلا تاريخ اليوم (ويجب أن يكون شهره مفتوحًا) لسندات النظام المالي فقط */
+  private async reversalDate(em: EntityManager, v: Voucher) {
+    // سندات الأنظمة الأخرى (بيع الأصول، الفوترة، المتجر، المساهمات...) تُعكس في شهرها فقط، لأن إلغاءها يعيد سجلات نظامها المصدر
+    if (!this.amendable(v)) {
+      await this.core.assertWritable(v.organizationId, v.voucherDate, em);
+      return v.voucherDate;
+    }
+    try {
+      await this.core.assertWritable(v.organizationId, v.voucherDate, em);
+      return v.voucherDate;
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e;
+      const d = today();
+      try {
+        await this.core.assertWritable(v.organizationId, d, em);
+      } catch (e2) {
+        if (!(e2 instanceof ConflictException)) throw e2;
+        throw new ConflictException(`شهر السند (${v.voucherDate.slice(0, 7)}) والشهر الحالي (${d.slice(0, 7)}) مغلقان، فلا يمكن تسجيل القيد العكسي. افتح الشهر الحالي أولًا`);
+      }
+      return d;
+    }
+  }
+
+  /**
+   * تعديل سند قبض معتمد بقيد عكسي (بعد الاعتماد الثاني):
+   * 1) قيد عكسي جديد مرحّل يلغي أثر قيد السند، والقيد الأصلي يبقى مرحّلًا كما هو (لا يُلغى ولا يُحذف).
+   * 2) السند الأصلي يصير «ملغي» ويبقى ظاهرًا برقمه وسجله ومرفقاته.
+   * 3) نسخة منه مسودة برقم جديد مرتبطة به، تُعدَّل ثم تمر بمراحل الاعتماد وتُرحَّل كسند قبض جديد.
+   */
+  private async amend(em: EntityManager, actor: OrgUser, v: Voucher, reason: string) {
+    if (!this.amendable(v) || v.status !== 'approved' || !v.entryId) throw new ConflictException('يُعدَّل بقيد عكسي سند القبض المعتمد والمرحّل فقط');
+    await this.guards.get(v.sourceType)?.(em, v);
+    const date = await this.reversalDate(em, v);
+    const original = await em.getRepository(JournalEntry).findOneOrFail({ where: { id: v.entryId, organizationId: v.organizationId } });
+    const reversal = await this.entries.createReversalEntry(em, actor, v.entryId,
+      date, `قيد عكسي لقيد سند القبض رقم ${v.serial} (القيد رقم ${original.entryNo}) لتعديله. ${reason}`.slice(0, 1000));
+    // السند الجديد: نسخة مسودة برقم جديد، في سنة تاريخ القيد العكسي
+    const year = await this.core.assertWritable(v.organizationId, date, em);
+    await this.entries.assertNoApprovedInventory(em, year);
+    const serial = await this.entries.reserveSerial(em, year, 'receipt');
+    const copy = await em.getRepository(Voucher).save(em.create(Voucher, {
+      organizationId: v.organizationId, kind: 'receipt', fiscalYearId: year.id, serial, voucherDate: date,
+      partyName: v.partyName, partnerId: v.partnerId, amount: v.amount, purpose: v.purpose, sourceType: v.sourceType, sourceRef: v.sourceRef,
+      projectName: v.projectName, method: v.method, methodRef: v.methodRef, cashAccountId: v.cashAccountId, counterAccountId: v.counterAccountId,
+      analytic: v.analytic, customLines: null, status: 'draft', noCompletionDoc: false, amendedFromId: v.id,
+      // منشئ السند الجديد هو صاحب طلب التعديل (يعدّله ويرسله)، فيبقى المعتمد الثاني قادرًا على اعتماده (فصل المهام)
+      createdById: v.requestById ?? actor.id, createdByName: v.requestByName ?? actor.fullName,
+    }));
+    await em.getRepository(Voucher).update({ id: v.id, organizationId: v.organizationId }, {
+      status: 'cancelled', currentStageId: null, amendedToId: copy.id, reversalEntryId: reversal.id,
+      requestKind: null, requestById: null, requestByName: null, requestReason: null, requestAt: null,
+    });
+    await this.log(em, actor, v, 'amend', `القيد العكسي رقم ${reversal.entryNo}، والسند الجديد رقم ${serial}. ${reason}`.slice(0, 1000));
+    await this.log(em, actor, copy, 'amended_from', `من سند القبض رقم ${v.serial} بعد عكس قيده بالقيد رقم ${reversal.entryNo}`);
     await this.notify(em, v.id);
   }
 }

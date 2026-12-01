@@ -49,7 +49,7 @@ export class StatementsService {
     const [drafts] = await this.db.query(
       `SELECT COUNT(*)::int AS n FROM acc_entries WHERE organization_id = $1 AND fiscal_year_id = $2 AND status = 'draft' AND document_date <= $3`, [org, p.year.id, p.to]);
     const [vouchers] = await this.db.query(
-      `SELECT COUNT(*)::int AS n FROM acc_vouchers WHERE organization_id = $1 AND fiscal_year_id = $2 AND voucher_date <= $3 AND (status IN ('draft', 'pending', 'returned') OR request_kind IS NOT NULL)`,
+      `SELECT COUNT(*)::int AS n FROM acc_vouchers WHERE organization_id = $1 AND fiscal_year_id = $2 AND voucher_date <= $3 AND (status IN ('draft', 'pending', 'returned', 'completing') OR request_kind IS NOT NULL)`,
       [org, p.year.id, p.to]);
     const closed = openMonths.length === 0 && drafts.n === 0 && vouchers.n === 0;
     const reasons: string[] = [];

@@ -12,14 +12,15 @@ const DateField = (msg: string) => IsDateString({ strict: true }, { message: msg
 // ---------------- الافتتاحيات ----------------
 
 export class SetupDto {
-  @Type(() => Number) @IsInt({ message: 'اكتب السنة المالية بالأرقام، مثل 2026' }) @Min(2000) @Max(2100)
-  fiscalYear!: number;
+  // في السنة الأولى تُجمَّد هذه الحقول الثلاثة ولا يُعتد بها: السنة وتواريخها من إعدادات السنة الأولى
+  @Nullable() @Type(() => Number) @IsInt({ message: 'اكتب السنة المالية بالأرقام، مثل 2026' }) @Min(2000) @Max(2100)
+  fiscalYear?: number | null;
 
-  @DateField('تاريخ بداية السنة المالية غير صحيح')
-  startDate!: string;
+  @Nullable() @DateField('تاريخ بداية السنة المالية غير صحيح')
+  startDate?: string | null;
 
-  @DateField('تاريخ نهاية السنة المالية غير صحيح')
-  endDate!: string;
+  @Nullable() @DateField('تاريخ نهاية السنة المالية غير صحيح')
+  endDate?: string | null;
 
   @IsBoolean()
   isFirstYear!: boolean;
@@ -92,6 +93,10 @@ export class SettingsDto {
 
   @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(120, { each: true })
   warehouseTypes?: string[];
+
+  /** مرحلة إتمام الصرف لسندات الصرف (إرفاق مستند البنك قبل ترحيل القيد) */
+  @IsOptional() @IsBoolean()
+  paymentCompletion?: boolean;
 }
 
 export class DocumentTypeDto {
@@ -436,6 +441,10 @@ export class VoucherDto {
 
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => AnalyticShareDto)
   analytic?: AnalyticShareDto[];
+
+  /** سند الصرف: لا يوجد مستند إتمام صرف، فيُرحَّل القيد مباشرة بعد الاعتماد النهائي */
+  @IsOptional() @IsBoolean()
+  noCompletionDoc?: boolean;
 }
 
 export class VoucherDecisionDto {
@@ -446,9 +455,14 @@ export class VoucherDecisionDto {
   note?: string | null;
 }
 
+export class NoCompletionDocDto {
+  @IsBoolean({ message: 'حدد هل يوجد مستند إتمام صرف' })
+  value!: boolean;
+}
+
 export class VoucherRequestDto {
-  @IsIn(['draft', 'cancel'], { message: 'اختر نوع الطلب' })
-  kind!: 'draft' | 'cancel';
+  @IsIn(['draft', 'cancel', 'amend'], { message: 'اختر نوع الطلب' })
+  kind!: 'draft' | 'cancel' | 'amend';
 
   @trim() @IsString({ message: 'اكتب السبب' }) @MinLength(3, { message: 'اكتب السبب' }) @MaxLength(1000)
   reason!: string;

@@ -9,6 +9,7 @@ import StatusPill from '../components/StatusPill.vue';
 import { CHANNELS, HISTORY_LABEL, P, VOUCHER_STATUS, copy, fmtDate, fmtDateTime, loadLookups, lookups, publicUrl, sar, whatsappLink, type CardData } from '../lib';
 import '../../../shared/module.css';
 import '../members.css';
+import SendMessageButton from '../../../components/SendMessageButton.vue';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const props = defineProps<{ id: string }>();
@@ -163,6 +164,7 @@ const openInvoice = computed(() => m.value?.statement.find((s: any) => s.status 
           <button class="btn mb-glow" @click="openCard">بطاقة العضوية</button>
           <button v-if="canPay && !openInvoice && m.status !== 'terminated'" class="btn mb-ghost" :disabled="busy" @click="renew">إصدار مطالبة تجديد</button>
           <a v-if="m.mobile" class="btn mb-ghost" :href="whatsappLink(m.mobile, `السلام عليكم ${m.fullName}`)" target="_blank" rel="noopener">واتساب</a>
+          <SendMessageButton :phone="m.mobile" :name="m.fullName" btn-class="mb-ghost" />
         </div>
       </section>
 

@@ -6,7 +6,11 @@ import { ReportsRegistry } from '../../core/reports/reports.registry';
 import { BILLING_PERMISSIONS as P } from './billing.manifest';
 import { BillingCore, blToday, customerCode, docCode, fromH, r2, toH } from './billing-core.service';
 import { BillingOpsService } from './billing-ops.service';
-import { CUSTOMER_KINDS, DOC_KINDS, DOC_STATUS, DOC_TYPES, DocKind, ISSUED, ITEM_KINDS, VAT_CATEGORIES, VAT_REASONS } from './entities/billing.entity';
+import { CollectionsService } from './collections.service';
+import { TargetsService } from './targets.service';
+import {
+  CUSTOMER_KINDS, DOC_KINDS, DOC_STATUS, DOC_TYPES, DocKind, ISSUED, ITEM_KINDS, QUOTE_STATUS, VAT_CATEGORIES, VAT_REASONS, WRITEOFF_STATUS,
+} from './entities/billing.entity';
 
 type Row = Record<string, unknown>;
 
@@ -30,10 +34,16 @@ export function quarterPeriod(code: string, effectiveFrom: string | null) {
   return { from, to, due };
 }
 
-/** تقارير الفوترة والمبيعات: سجل المبيعات، والمبيعات حسب العميل والصنف، وملخص ضريبة المخرجات، وأعمار الذمم، والمطابقة */
+/**
+ * تقارير الفوترة والمبيعات: سجل المبيعات، والمبيعات حسب العميل والصنف والموظف، وملخص ضريبة المخرجات، وأعمار الذمم والمتأخرون وتوقع التحصيل،
+ * والمستهدف مقابل الفعلي والموازنة، وعروض الأسعار، والديون المعدومة، والمطابقة
+ */
 @Injectable()
 export class BillingReports implements OnModuleInit {
-  constructor(private readonly registry: ReportsRegistry, private readonly db: DataSource, private readonly ops: BillingOpsService, private readonly core: BillingCore) {}
+  constructor(
+    private readonly registry: ReportsRegistry, private readonly db: DataSource, private readonly ops: BillingOpsService,
+    private readonly collections: CollectionsService, private readonly targets: TargetsService, private readonly core: BillingCore,
+  ) {}
 
   onModuleInit() {
     const base = { module: 'billing', permission: P.reports };
@@ -149,18 +159,11 @@ export class BillingReports implements OnModuleInit {
           { key: 'older', label: 'أكثر من 90', type: 'money', total: true }, { key: 'total', label: 'الإجمالي', type: 'money', total: true },
         ],
         run: async (u, f) => {
-          const asOf = f.asOf ?? blToday();
-          return this.db.query(
-            `WITH o AS (
-               SELECT customer_id, COALESCE(buyer->>'name', 'عميل نقدي') AS buyer, ($2::date - COALESCE(due_date, issue_date)) AS late,
-                      (total + debited_amount - credited_amount - paid_amount) AS left
-                 FROM bl_documents WHERE organization_id = $1 AND kind = 'invoice' AND status IN ('issued', 'partial') AND issue_date <= $2)
-             SELECT o.customer_id AS id, COALESCE(c.name, MIN(o.buyer)) AS name,
-                    SUM(left) FILTER (WHERE late <= 0)::float AS current, SUM(left) FILTER (WHERE late BETWEEN 1 AND 30)::float AS d30,
-                    SUM(left) FILTER (WHERE late BETWEEN 31 AND 60)::float AS d60, SUM(left) FILTER (WHERE late BETWEEN 61 AND 90)::float AS d90,
-                    SUM(left) FILTER (WHERE late > 90)::float AS older, SUM(left)::float AS total
-               FROM o LEFT JOIN bl_customers c ON c.id = o.customer_id AND c.organization_id = $1
-              WHERE o.left > 0 GROUP BY o.customer_id, c.name ORDER BY total DESC`, [org(u).organizationId, asOf]);
+          const r = await this.collections.aging(org(u), { asOf: f.asOf ?? blToday() });
+          return {
+            rows: r.customers.map((c) => ({ id: c.customerId, name: c.name, current: c.buckets.current, d30: c.buckets.d30, d60: c.buckets.d60, d90: c.buckets.d90, older: c.buckets.d90p, total: c.total })),
+            notes: ['الأعمار حسب استحقاق كل قسط، بعد التحصيل المعتمد والإشعارات الدائنة والديون المعدومة.'],
+          };
         },
       },
       {
@@ -176,6 +179,132 @@ export class BillingReports implements OnModuleInit {
             rows: rec.accounts.map((x) => ({ account: `${x.code} ${x.name}`, kind: x.kindLabel, gl: x.gl, subledger: x.subledger, diff: x.diff, state: x.ok ? 'مطابق' : 'غير مطابق', _style: x.ok ? undefined : 'strong' as const })),
             notes: rec.accounts.flatMap((x) => x.problems),
           };
+        },
+      },
+      {
+        ...base, code: 'billing.late-payers', category: 'التحصيل', title: 'العملاء المتأخرون عن السداد', description: 'المتأخر على كل عميل وأقصى أيام التأخر وآخر متابعة ووعود السداد التي فات موعدها',
+        filters: [{ key: 'asOf', label: 'حتى تاريخ', type: 'date', default: 'today', required: true }], link: '/billing/customers/{id}', orientation: 'landscape',
+        columns: [
+          { key: 'name', label: 'العميل' }, { key: 'phone', label: 'الجوال' }, { key: 'overdue', label: 'المتأخر', type: 'money', total: true }, { key: 'total', label: 'كل المستحق', type: 'money', total: true },
+          { key: 'maxDays', label: 'أقصى تأخر (يوم)', type: 'number' }, { key: 'lastFollowup', label: 'آخر متابعة', type: 'date' }, { key: 'promise', label: 'وعد السداد' },
+        ],
+        run: async (u, f) => {
+          const r = await this.collections.aging(org(u), { asOf: f.asOf ?? blToday() });
+          return r.customers.filter((c) => c.overdue > 0).map((c) => ({
+            id: c.customerId, name: c.name, phone: c.phone, overdue: c.overdue, total: c.total, maxDays: c.maxDays,
+            lastFollowup: c.lastFollowupAt ? new Date(c.lastFollowupAt).toISOString().slice(0, 10) : null,
+            promise: c.promiseDate ? `${c.promiseAmount ?? ''} في ${c.promiseDate}${c.promiseBroken ? ' (فات موعده)' : ''}` : null,
+            _style: c.promiseBroken || c.maxDays > 90 ? 'strong' as const : undefined,
+          }));
+        },
+      },
+      {
+        ...base, code: 'billing.forecast', category: 'التحصيل', title: 'توقع التحصيل', description: 'الأقساط والفواتير المستحقة في الفترة القادمة حسب تاريخ استحقاقها',
+        filters: [{ key: 'from', label: 'من', type: 'date', default: 'today', required: true }, { key: 'to', label: 'إلى', type: 'date', required: true }], link: '/billing/invoices/{id}',
+        columns: [
+          { key: 'dueDate', label: 'الاستحقاق', type: 'date' }, { key: 'code', label: 'الفاتورة' }, { key: 'customer', label: 'العميل' }, { key: 'no', label: 'القسط' },
+          { key: 'amount', label: 'المتبقي', type: 'money', total: true }, { key: 'salesperson', label: 'موظف المبيعات' },
+        ],
+        run: async (u, f) => {
+          const open = await this.collections.openDocs(org(u).organizationId, blToday());
+          return open.flatMap(({ doc, view }) => view.installments.filter((i) => i.dueDate >= f.from! && i.dueDate <= (f.to ?? f.from!))
+            .map((i) => ({ id: doc.id, dueDate: i.dueDate, code: view.code, customer: doc.buyer?.name ?? 'عميل نقدي', no: doc.installments.length > 1 ? `${i.no} من ${doc.installments.length}` : '—', amount: i.open, salesperson: doc.salespersonName })))
+            .sort((x, y) => x.dueDate.localeCompare(y.dueDate));
+        },
+      },
+      {
+        ...base, code: 'billing.by-salesperson', category: 'المبيعات', title: 'المبيعات والتحصيل حسب موظف المبيعات', description: 'صافي المبيعات (بعد الإشعارات) والتحصيل المعتمد والمتأخر لكل موظف في الفترة',
+        filters: periodFilters(),
+        columns: [
+          { key: 'name', label: 'موظف المبيعات' }, { key: 'docs', label: 'الفواتير', type: 'number', total: true }, { key: 'sales', label: 'صافي المبيعات', type: 'money', total: true },
+          { key: 'collected', label: 'المحصّل', type: 'money', total: true }, { key: 'open', label: 'المستحق الآن', type: 'money', total: true }, { key: 'overdue', label: 'المتأخر الآن', type: 'money', total: true },
+        ],
+        run: async (u, f) => {
+          const o = org(u).organizationId;
+          const [sales, coll, open] = await Promise.all([
+            this.db.query(
+              `SELECT COALESCE(salesperson_id::text, 'none') AS k, MAX(salesperson_name) AS name, COUNT(*) FILTER (WHERE kind = 'invoice')::int AS docs,
+                      SUM(CASE WHEN kind = 'credit_note' THEN -taxable ELSE taxable END)::float AS sales
+                 FROM bl_documents WHERE organization_id = $1 AND status = ANY($2) AND issue_date BETWEEN $3 AND $4 GROUP BY 1`, [o, ISSUED, f.from, f.to]),
+            this.db.query(
+              `SELECT COALESCE(d.salesperson_id::text, 'none') AS k, MAX(d.salesperson_name) AS name, SUM(v.amount)::float AS collected
+                 FROM acc_vouchers v JOIN bl_documents d ON d.id::text = v.source_ref AND d.organization_id = v.organization_id
+                WHERE v.organization_id = $1 AND v.source_type = 'billing' AND v.status = 'approved' AND v.voucher_date BETWEEN $2 AND $3 GROUP BY 1`, [o, f.from, f.to]),
+            this.collections.openDocs(o, blToday()),
+          ]) as [{ k: string; name: string | null; docs: number; sales: number }[], { k: string; name: string | null; collected: number }[], Awaited<ReturnType<CollectionsService['openDocs']>>];
+          const keys = new Set([...sales.map((x) => x.k), ...coll.map((x) => x.k), ...open.map((x) => x.doc.salespersonId ?? 'none')]);
+          return [...keys].map((k) => {
+            const sx = sales.find((x) => x.k === k), cx = coll.find((x) => x.k === k), ox = open.filter((x) => (x.doc.salespersonId ?? 'none') === k);
+            return {
+              name: sx?.name ?? cx?.name ?? ox[0]?.doc.salespersonName ?? 'بلا موظف مبيعات', docs: sx?.docs ?? 0, sales: r2(sx?.sales ?? 0), collected: r2(cx?.collected ?? 0),
+              open: r2(ox.reduce((t, x) => t + x.view.outstanding, 0)), overdue: r2(ox.reduce((t, x) => t + x.view.overdue, 0)),
+            };
+          }).sort((x, y) => (y.sales ?? 0) - (x.sales ?? 0));
+        },
+      },
+      {
+        ...base, code: 'billing.targets', category: 'المستهدفات والموازنة', title: 'المستهدف مقابل الفعلي', description: 'مستهدفات المبيعات والتحصيل لكل موظف وللشركة حتى الشهر المختار ونسبة الإنجاز',
+        filters: [{ key: 'year', label: 'السنة', type: 'year', default: 'currentYear', required: true }],
+        columns: [
+          { key: 'name', label: 'الموظف' }, { key: 'salesTarget', label: 'مستهدف المبيعات', type: 'money', total: true }, { key: 'sales', label: 'المبيعات', type: 'money', total: true },
+          { key: 'salesPct', label: 'الإنجاز %', type: 'number' }, { key: 'collectionTarget', label: 'مستهدف التحصيل', type: 'money', total: true },
+          { key: 'collection', label: 'التحصيل', type: 'money', total: true }, { key: 'collectionPct', label: 'الإنجاز %', type: 'number' },
+        ],
+        run: async (u, f) => {
+          const t = await this.targets.get(org(u), Number(f.year) || new Date().getFullYear());
+          const row = (p: typeof t.org, strong = false) => ({ name: p.name, ...p.toDate, _style: strong ? 'strong' as const : undefined });
+          return { rows: t.people.map((p) => row(p)), notes: [`حتى نهاية الشهر ${t.upTo} من ${t.year}. الشركة كلها: المبيعات ${t.org.toDate.sales} من ${t.org.toDate.salesTarget}، والتحصيل ${t.org.toDate.collection} من ${t.org.toDate.collectionTarget}.`] };
+        },
+      },
+      {
+        ...base, code: 'billing.budget', category: 'المستهدفات والموازنة', title: 'المبيعات مقابل الموازنة والمستهدف', description: 'لكل شهر: إيرادات المبيعات المخططة في الموازنة المعتمدة، ومستهدف المبيعات، والمبيعات الفعلية',
+        filters: [{ key: 'year', label: 'السنة', type: 'year', default: 'currentYear', required: true }],
+        columns: [
+          { key: 'month', label: 'الشهر' }, { key: 'budget', label: 'الموازنة', type: 'money', total: true }, { key: 'target', label: 'المستهدف', type: 'money', total: true },
+          { key: 'sales', label: 'المبيعات الفعلية', type: 'money', total: true }, { key: 'gl', label: 'الإيراد في القيود', type: 'money', total: true },
+        ],
+        run: async (u, f) => {
+          const t = await this.targets.get(org(u), Number(f.year) || new Date().getFullYear());
+          return {
+            rows: t.months.map((m, i) => ({ month: m, budget: t.budget?.sales.planned[i] ?? null, target: t.org.sales[i], sales: t.org.actualSales[i], gl: t.budget?.sales.actual[i] ?? null })),
+            notes: t.budget ? [`الموازنة: ${t.budget.code} ${t.budget.title} (الإصدار ${t.budget.version}). بنود الإيرادات المرتبطة بحسابات إيراد المبيعات فقط.`] : ['لا توجد موازنة معتمدة لهذه السنة في نظام التخطيط.'],
+          };
+        },
+      },
+      {
+        ...base, code: 'billing.quotations', category: 'المبيعات', title: 'عروض الأسعار ونسبة تحويلها', description: 'عروض الأسعار في الفترة وحالتها، وما تحول منها إلى فواتير',
+        filters: periodFilters(), link: '/billing/quotations/{id}',
+        columns: [
+          { key: 'code', label: 'الرقم' }, { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'customer', label: 'العميل' }, { key: 'salesperson', label: 'موظف المبيعات' },
+          { key: 'total', label: 'الإجمالي', type: 'money', total: true }, { key: 'status', label: 'الحالة' },
+        ],
+        run: async (u, f) => {
+          const rows: { id: string; quote_no: number; date: string; customer: string; salesperson: string | null; total: number; status: string; valid: string }[] = await this.db.query(
+            `SELECT q.id, q.quote_no, q.quote_date::text AS date, COALESCE(c.name, q.buyer_name) AS customer, q.salesperson_name AS salesperson, q.total::float AS total, q.status, q.valid_until::text AS valid
+               FROM bl_quotations q LEFT JOIN bl_customers c ON c.id = q.customer_id AND c.organization_id = q.organization_id
+              WHERE q.organization_id = $1 AND q.quote_date BETWEEN $2 AND $3 ORDER BY q.quote_no`, [org(u).organizationId, f.from, f.to]);
+          const st = (r: (typeof rows)[number]) => (['draft', 'sent'].includes(r.status) && r.valid < blToday() ? 'expired' : r.status);
+          const conv = rows.filter((r) => r.status === 'converted');
+          return {
+            rows: rows.map((r) => ({ ...r, code: `QT-${String(r.quote_no).padStart(5, '0')}`, status: ar(QUOTE_STATUS, st(r)) })),
+            notes: rows.length ? [`تحول ${conv.length} من ${rows.length} عرضًا إلى فواتير (${Math.round((conv.length / rows.length) * 100)}%) بقيمة ${r2(conv.reduce((t, r) => t + r.total, 0))}.`] : [],
+          };
+        },
+      },
+      {
+        ...base, code: 'billing.writeoffs', category: 'التحصيل', title: 'الديون المعدومة', description: 'طلبات إعدام الديون في الفترة ومن طلبها ومن اعتمدها وقيدها',
+        filters: periodFilters(),
+        columns: [
+          { key: 'date', label: 'التاريخ', type: 'date' }, { key: 'code', label: 'الفاتورة' }, { key: 'buyer', label: 'العميل' }, { key: 'amount', label: 'المبلغ', type: 'money', total: true },
+          { key: 'reason', label: 'السبب' }, { key: 'status', label: 'الحالة' }, { key: 'requestedBy', label: 'طلبه' }, { key: 'decidedBy', label: 'قرره' },
+        ],
+        run: async (u, f) => {
+          const rows: Row[] = await this.db.query(
+            `SELECT w.created_at::date::text AS date, d.kind, d.doc_no, COALESCE(d.buyer->>'name', 'عميل نقدي') AS buyer, w.amount::float AS amount, w.reason, w.status,
+                    w.requested_by_name AS "requestedBy", w.decided_by_name AS "decidedBy"
+               FROM bl_writeoffs w JOIN bl_documents d ON d.id = w.document_id AND d.organization_id = w.organization_id
+              WHERE w.organization_id = $1 AND w.created_at::date BETWEEN $2 AND $3 ORDER BY w.created_at`, [org(u).organizationId, f.from, f.to]);
+          return rows.map((r) => ({ ...r, code: docCode(r.kind as DocKind, r.doc_no as number), status: ar(WRITEOFF_STATUS, r.status), amount: r.status === 'rejected' ? 0 : r.amount }));
         },
       },
     ];

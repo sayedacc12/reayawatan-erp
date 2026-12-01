@@ -4,7 +4,9 @@ import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import { passwordProblem } from '../../../validation';
+import IssueTempConfirm from '../../../components/IssueTempConfirm.vue';
 import TempPasswordDialog from '../../../components/TempPasswordDialog.vue';
+import WorkloadPanel from '../../../components/WorkloadPanel.vue';
 import type { RoleRow, UserRow } from '../types';
 
 const session = useSession();
@@ -29,20 +31,33 @@ interface ResetRow {
 }
 const resets = ref<{ pending: ResetRow[]; log: ResetRow[] }>({ pending: [], log: [] });
 const showLog = ref(false);
-const temp = ref<{ name: string; login: string; password: string; expiresAt: string } | null>(null);
+type TempResult = { emailUrl: string; email: string | null; name: string; login: string; password: string; expiresAt: string; emailRequested: boolean; emailedTo: string | null };
+type Issued = { login: string; password: string; expiresAt: string; fullName: string; emailedTo: string | null };
+const temp = ref<TempResult | null>(null);
+// تأكيد الإصدار مع خيار الإرسال إلى البريد
+const asking = ref<{ id: string; name: string; email: string | null } | null>(null);
+const issuing = ref(false);
 const RESET_STATUS: Record<ResetRow['status'], [string, string]> = {
   pending: ['بانتظار التسليم', 'badge-amber'], issued: ['سُلّمت كلمة مؤقتة', 'badge-primary'], completed: ['غيّرها صاحبها', 'badge-success'],
   cancelled: ['أُلغيت', 'badge-muted'], expired: ['انتهت صلاحيتها', 'badge-muted'],
 };
 const loginUrl = computed(() => `${location.origin}/o/${session.user?.organizationSlug ?? ''}`);
-async function issueTemp(userId: string, name: string) {
-  if (!confirm(`إصدار كلمة مرور مؤقتة لـ "${name}"؟ تتوقف كلمة مروره الحالية وتنتهي جلساته المفتوحة فورًا.`)) return;
+function issueTemp(userId: string, name: string) {
+  asking.value = { id: userId, name, email: users.value.find((u) => u.id === userId)?.email ?? null };
+}
+async function confirmIssue(sendEmail: boolean) {
+  if (!asking.value) return;
+  issuing.value = true;
   try {
-    temp.value = await api<{ name: string; login: string; password: string; expiresAt: string; fullName: string }>(`/users/${userId}/temp-password`, { method: 'POST' })
-      .then((r) => ({ ...r, name: r.fullName }));
+    const { id, email } = asking.value;
+    const r = await api<Issued>(`/users/${id}/temp-password`, { method: 'POST', json: { sendEmail } });
+    temp.value = { ...r, name: r.fullName, emailRequested: sendEmail, emailUrl: `/users/${id}/temp-password/email`, email };
+    asking.value = null;
     await loadResets();
   } catch (e) {
     toast.error((e as Error).message);
+  } finally {
+    issuing.value = false;
   }
 }
 async function loadResets() {
@@ -103,10 +118,21 @@ async function loadAssignments() {
   assignments.value = await api<AssignmentRow[]>('/users/assignments');
 }
 
+// ---- ملف عمل المستخدم: مؤشراته ومهامه وطلباته المفتوحة ----
+type Counts = { tasks: number; urgent: number; kpis: number; requests: number };
+const counts = ref<Record<string, Counts> | null>(null);
+const workloadOf = ref<UserRow | null>(null);
+async function loadCounts() {
+  try {
+    counts.value = await api<Record<string, Counts>>('/users/workload-counts');
+  } catch { counts.value = {}; }
+}
+
 async function load() {
   try {
     users.value = await api<UserRow[]>('/users');
     await loadAssignments();
+    loadCounts();
     await loadResets();
     if (session.can('core.roles.read')) roles.value = await api<RoleRow[]>('/roles');
   } catch (e) {
@@ -120,7 +146,7 @@ const editing = ref<UserRow | null>(null);
 const open = ref(false);
 const formError = ref('');
 const saving = ref(false);
-const form = reactive({ fullName: '', email: '', password: '', isActive: true, isSuperadmin: false, roleIds: [] as string[] });
+const form = reactive({ fullName: '', email: '', password: '', sendTemp: true, isActive: true, isSuperadmin: false, roleIds: [] as string[] });
 
 function openForm(u?: UserRow) {
   editing.value = u ?? null;
@@ -129,6 +155,7 @@ function openForm(u?: UserRow) {
     fullName: u?.fullName ?? '',
     email: u?.email ?? '',
     password: '',
+    sendTemp: !u,
     isActive: u?.isActive ?? true,
     isSuperadmin: u?.isSuperadmin ?? false,
     roleIds: u?.roles.map((r) => r.id) ?? [],
@@ -136,7 +163,9 @@ function openForm(u?: UserRow) {
   open.value = true;
 }
 
-const pwProblem = computed(() => passwordProblem(form.password));
+// عند إرسال كلمة مؤقتة للمستخدم الجديد لا تُكتب كلمة مرور
+const typesPassword = computed(() => !!editing.value || !form.sendTemp);
+const pwProblem = computed(() => typesPassword.value ? passwordProblem(form.password) : null);
 
 async function save() {
   formError.value = '';
@@ -150,9 +179,12 @@ async function save() {
       fullName: form.fullName, email: form.email, isActive: form.isActive, roleIds: form.roleIds,
     };
     if (session.user?.isSuperadmin) body.isSuperadmin = form.isSuperadmin;
-    if (form.password) body.password = form.password;
+    if (typesPassword.value && form.password) body.password = form.password;
     if (editing.value) {
       await api(`/users/${editing.value.id}`, { method: 'PATCH', json: body });
+    } else if (form.sendTemp) {
+      const r = await api<{ id: string; email: string; temp?: Issued }>('/users', { method: 'POST', json: { ...body, sendTempPassword: true } });
+      if (r.temp) temp.value = { ...r.temp, name: r.temp.fullName, emailRequested: true, emailUrl: `/users/${r.id}/temp-password/email`, email: r.email };
     } else {
       await api('/users', { method: 'POST', json: { ...body, password: form.password } });
     }
@@ -191,6 +223,7 @@ function formatDate(d: string | null) {
         <span v-else class="muted small">يصدرها مدير النظام</span>
       </div>
     </section>
+    <p class="muted small wl-legend">تحت اسم كل مستخدم: 🎯 المؤشرات التي يملكها · 🔔 المهام والاعتمادات التي تنتظره (الأحمر فيه عاجل) · 📋 طلباته المفتوحة. اضغط عليها لعرض التفاصيل.</p>
     <div class="card table-wrap">
       <table class="table">
         <thead>
@@ -198,7 +231,17 @@ function formatDate(d: string | null) {
         </thead>
         <tbody>
           <tr v-for="u in filtered" :key="u.id">
-            <td>{{ u.fullName }}</td>
+            <td>
+              <div>{{ u.fullName }}</div>
+              <button type="button" class="wl-counts" title="عرض المؤشرات التي يملكها ومهامه وطلباته المفتوحة" @click="workloadOf = u">
+                <template v-if="counts">
+                  <span title="المؤشرات التي يملكها">🎯 {{ counts[u.id]?.kpis ?? 0 }}</span>
+                  <span :class="{ hot: counts[u.id]?.urgent }" title="مهام بانتظاره">🔔 {{ counts[u.id]?.tasks ?? 0 }}</span>
+                  <span title="طلباته المفتوحة">📋 {{ counts[u.id]?.requests ?? 0 }}</span>
+                </template>
+                <span v-else class="muted">…</span>
+              </button>
+            </td>
             <td dir="ltr" style="text-align: right">{{ u.email }}</td>
             <td>
               <span v-if="u.isSuperadmin" class="badge badge-primary">مدير نظام الشركة</span>
@@ -287,7 +330,21 @@ function formatDate(d: string | null) {
       </div>
     </section>
 
-    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" @close="temp = null" />
+    <div v-if="workloadOf" class="modal-backdrop" @click.self="workloadOf = null" @keydown.esc="workloadOf = null">
+      <div class="card modal modal-wide" role="dialog" aria-modal="true" :aria-label="`ملف عمل ${workloadOf.fullName}`">
+        <div class="wl-head">
+          <div>
+            <h2>ملف عمل {{ workloadOf.fullName }}</h2>
+            <p class="muted small">المؤشرات المسجلة باسمه، والمهام والاعتمادات التي تنتظره، وطلباته التي لم تُغلق بعد في كل الأنظمة.</p>
+          </div>
+          <button type="button" class="btn btn-sm" aria-label="إغلاق" @click="workloadOf = null">✕</button>
+        </div>
+        <WorkloadPanel :url="`/users/${workloadOf.id}/workload`" :self="workloadOf.id === session.user?.id" @navigate="workloadOf = null" />
+      </div>
+    </div>
+
+    <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" :email-url="temp.emailUrl" :email="temp.email" @close="temp = null" />
 
     <div v-if="open" class="modal-backdrop" @click.self="open = false" @keydown.esc="open = false">
       <form class="card modal" @submit.prevent="save">
@@ -295,7 +352,11 @@ function formatDate(d: string | null) {
         <div v-if="formError" class="alert alert-error">{{ formError }}</div>
         <div class="field"><label>الاسم الكامل</label><input v-model="form.fullName" class="input" required /></div>
         <div class="field"><label>البريد الإلكتروني</label><input v-model="form.email" class="input" type="email" dir="ltr" required /></div>
-        <div class="field">
+        <label v-if="!editing" class="check send-temp">
+          <input v-model="form.sendTemp" type="checkbox" />
+          <span>إنشاء كلمة مرور مؤقتة وإرسالها إلى بريده (يغيّرها عند أول دخول)</span>
+        </label>
+        <div v-if="typesPassword" class="field">
           <label>{{ editing ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة المرور (8 أحرف على الأقل)' }}</label>
           <input v-model="form.password" :class="['input', { invalid: pwProblem }]" type="password" dir="ltr" minlength="8" :required="!editing" autocomplete="new-password" />
           <small v-if="pwProblem" class="field-error">{{ pwProblem }}</small>
@@ -331,6 +392,13 @@ function formatDate(d: string | null) {
 .assign-box h2 { font-size: 1.05rem; margin: 0 0 4px; }
 .badge-amber { background: #fef3c7; color: #92400e; border-color: transparent; }
 .small { font-size: .82rem; }
+.wl-counts { display: inline-flex; gap: 10px; margin-top: 4px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; font: inherit; font-size: .85rem; white-space: nowrap; }
+.wl-counts:hover { border-color: var(--primary); }
+.wl-counts .hot { color: #b91c1c; font-weight: 600; }
+.wl-legend { margin: 0 0 8px; }
+.wl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.wl-head h2 { margin: 0 0 2px; font-size: 1.15rem; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.send-temp { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .roles-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
 </style>

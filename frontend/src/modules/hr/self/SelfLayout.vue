@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '../../../components/AppIcon.vue';
@@ -64,7 +65,8 @@ const initials = computed(() => ess.summary?.employee?.fullName.split(' ').slice
   <div :class="['ess-shell', { unlinked: ess.summary && !linked }]">
     <aside class="ess-side">
       <div class="ess-me">
-        <span class="ess-avatar">{{ initials }}</span>
+        <EmployeePhoto v-if="ess.summary?.employee" :employee-id="ess.summary.employee.id" :photo-at="ess.summary.employee.photoAt" :name="ess.summary.employee.fullName" :size="44" />
+        <span v-else class="ess-avatar">{{ initials }}</span>
         <div>
           <strong>{{ ess.summary?.employee?.fullName ?? session.user?.fullName }}</strong>
           <span v-if="ess.summary?.employee" class="pm-muted">الرقم الوظيفي {{ ess.summary.employee.employeeNo }}</span>

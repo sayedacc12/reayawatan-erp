@@ -3,7 +3,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
-import { COMPETENCY_KINDS, CONTRACT_TYPES, EMPLOYMENT_KINDS, PAY_BASES, QIWA_STATUSES } from './entities/hr.entity';
+import { COMPETENCY_KINDS, CONTRACT_TEMPLATE_KINDS, CONTRACT_TYPES, EMPLOYMENT_KINDS, PAY_BASES, QIWA_STATUSES } from './entities/hr.entity';
 import { EOS_REASONS } from './hr-policy';
 
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value));
@@ -721,6 +721,9 @@ export class ExpenseProfileDto {
   @IsArray() @ArrayMaxSize(60) @ValidateNested({ each: true }) @Type(() => ProfileAccountDto)
   accounts!: ProfileAccountDto[];
 
+  @Nullable() @IsUUID('4', { message: 'اختر الحساب التحليلي' })
+  analyticAccountId?: string | null;
+
   @IsOptional() @IsBoolean()
   isDefault?: boolean;
 }
@@ -850,4 +853,97 @@ export class CandidateDto {
 
   @Nullable() @trim() @IsString() @MaxLength(500)
   note?: string | null;
+}
+
+export class ContractClauseDto {
+  @IsOptional() @IsString() @MaxLength(40)
+  id?: string;
+
+  @trim() @IsString({ message: 'اكتب عنوان البند' }) @MinLength(2, { message: 'اكتب عنوان البند' }) @MaxLength(200)
+  title!: string;
+
+  @IsString({ message: 'اكتب نص البند' }) @MinLength(2, { message: 'اكتب نص البند' }) @MaxLength(6000, { message: 'نص البند طويل جدًا' })
+  body!: string;
+}
+
+export class ContractTemplateDto {
+  @trim() @IsString() @MinLength(3, { message: 'اكتب اسم النموذج' }) @MaxLength(150)
+  name!: string;
+
+  @IsIn(CONTRACT_TEMPLATE_KINDS, { message: 'اختر نوع العقد: موظف نظامي أو متعاون' })
+  kind!: (typeof CONTRACT_TEMPLATE_KINDS)[number];
+
+  @Nullable() @trim() @IsString() @MaxLength(500)
+  description?: string | null;
+
+  @IsArray() @ArrayMinSize(1, { message: 'أضف بندًا واحدًا على الأقل' }) @ArrayMaxSize(60, { message: 'ستون بندًا على الأكثر' })
+  @ValidateNested({ each: true }) @Type(() => ContractClauseDto)
+  clauses!: ContractClauseDto[];
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  signatoryName?: string | null;
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  signatoryTitle?: string | null;
+
+  @Nullable() @trim() @IsString() @MaxLength(100)
+  city?: string | null;
+
+  @IsOptional() @IsBoolean()
+  isDefault?: boolean;
+}
+
+export class ContractTemplateStatusDto {
+  @IsBoolean()
+  isActive!: boolean;
+}
+
+// ---------------- أرشيف الموظف ----------------
+
+export class DocumentTypeDto {
+  @IsOptional() @IsString() @MaxLength(40)
+  code?: string;
+
+  @trim() @IsString({ message: 'اكتب اسم نوع المستند' }) @MinLength(2, { message: 'اكتب اسم نوع المستند' }) @MaxLength(100)
+  name!: string;
+
+  @IsBoolean()
+  hasExpiry!: boolean;
+
+  @IsOptional() @IsInt() @Min(0) @Max(365, { message: 'التنبيه قبل 365 يومًا على الأكثر' })
+  alertDays?: number;
+
+  @IsOptional() @IsBoolean()
+  required?: boolean;
+
+  @IsOptional() @IsBoolean()
+  multiple?: boolean;
+
+  @IsOptional() @IsBoolean()
+  isActive?: boolean;
+}
+
+export class DocumentTypesDto {
+  @IsArray() @ArrayMinSize(1, { message: 'أضف نوعًا واحدًا على الأقل' }) @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => DocumentTypeDto)
+  types!: DocumentTypeDto[];
+}
+
+/** حقول رفع المستند (multipart: نصوص) */
+export class EmployeeDocumentDto {
+  @IsString() @MaxLength(40)
+  typeCode!: string;
+
+  @Nullable() @trim() @IsString() @MaxLength(200)
+  title?: string | null;
+
+  @Nullable() @IsDateString({}, { message: 'تاريخ الإصدار غير صحيح' })
+  issueDate?: string | null;
+
+  @Nullable() @IsDateString({}, { message: 'تاريخ الانتهاء غير صحيح' })
+  expiryDate?: string | null;
+}
+
+export class RemoveDocumentDto {
+  @trim() @IsString({ message: 'اكتب سبب الحذف' }) @MinLength(3, { message: 'اكتب سبب الحذف' }) @MaxLength(300)
+  reason!: string;
 }

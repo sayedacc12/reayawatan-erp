@@ -32,7 +32,7 @@ export class SelfServiceService {
     const team = line.team(me.employee.id).length;
     return {
       linked: true,
-      employee: { id: me.employee.id, fullName: me.employee.fullName, employeeNo: me.employee.employeeNo, gender: me.employee.gender },
+      employee: { id: me.employee.id, fullName: me.employee.fullName, employeeNo: me.employee.employeeNo, gender: me.employee.gender, photoAt: me.employee.photoAt },
       isManager: team > 0, team, awaiting: (await this.requests.awaiting(me)).length,
     };
   }
@@ -50,7 +50,7 @@ export class SelfServiceService {
       phone: e.phone, email: e.email, birthDate: e.birthDate, jobTitle: job?.title ?? '', jobCode: job?.code ?? '', unitName: unit?.name ?? '',
       gradeName: grade ? `${grade.code} ${grade.name}` : null, step: e.step, managerName: managerId ? line.employees.get(managerId)?.fullName ?? null : null,
       hireDate: e.hireDate, contractType: e.contractType, contractTypeLabel: CONTRACT_AR[e.contractType], contractEnd: e.contractEnd, probationEnd: e.probationEnd,
-      idExpiry: e.idExpiry, passportExpiry: e.passportExpiry, gosiNumber: e.gosiNumber, status: e.status,
+      idExpiry: e.idExpiry, passportExpiry: e.passportExpiry, gosiNumber: e.gosiNumber, status: e.status, photoAt: e.photoAt,
       iban: e.iban ? `${e.iban.slice(0, 4)} •••• ${e.iban.slice(-4)}` : null,
     };
   }
@@ -189,12 +189,12 @@ export class SelfServiceService {
         unitName: units.find((u) => u.id === x.unitId)?.name ?? '', direct: direct.has(x.id), managerName: names.get(line.managerOf(x.id) ?? '')?.fullName ?? null,
         today: leave ? { status: 'leave', label: `في ${leaveName(leave.leaveType)} حتى ${leave.endDate}` } : p ? { status: 'present', label: `حاضر منذ ${p.first}` } : x.attendanceExempt ? { status: 'exempt', label: 'معفى من البصمة' } : { status: 'unknown', label: 'لا توجد بصمة اليوم' },
         pending: reqs.filter((r) => r.employeeId === x.id && r.status === 'pending').length,
-        hireDate: x.hireDate,
+        hireDate: x.hireDate, photoAt: x.photoAt,
       };
     }).sort((a, b) => Number(b.direct) - Number(a.direct) || a.employeeNo - b.employeeNo);
     return {
       position: {
-        fullName: me.employee.fullName, jobTitle: myJob?.title ?? '', unitName: units.find((u) => u.id === me.employee.unitId)?.name ?? '',
+        id: me.employee.id, photoAt: me.employee.photoAt, fullName: me.employee.fullName, jobTitle: myJob?.title ?? '', unitName: units.find((u) => u.id === me.employee.unitId)?.name ?? '',
         managedUnits: managed.map((u) => u.name), managerName: names.get(line.managerOf(me.employee.id) ?? '')?.fullName ?? null,
       },
       stats: {

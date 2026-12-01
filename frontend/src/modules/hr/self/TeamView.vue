@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import EmployeePhoto from '../components/EmployeePhoto.vue';
 import { computed, onMounted, ref } from 'vue';
 import ReqList from './ReqList.vue';
-import { TODAY_COLOR, initials, loadTeam, team } from './team';
+import { TODAY_COLOR, loadTeam, team } from './team';
 
 onMounted(loadTeam);
 const tab = ref<'members' | 'requests'>('members');
@@ -37,7 +38,7 @@ const members = computed(() => (team.data?.members ?? []).filter((m) => (scope.v
         <div class="ess-team">
           <RouterLink v-for="(m, i) in members" :key="m.id" :to="`/me/team/${m.id}`" class="ess-member" :style="{ '--i': Math.min(i, 15), '--c': TODAY_COLOR[m.today.status] }">
             <span class="st" :title="m.today.label" />
-            <div class="head"><span class="av">{{ initials(m.fullName) }}</span><div><b>{{ m.fullName }}</b><div class="pm-muted">{{ m.jobTitle }} · {{ m.unitName }}</div></div></div>
+            <div class="head"><EmployeePhoto :employee-id="m.id" :photo-at="m.photoAt" :name="m.fullName" :size="42" /><div><b>{{ m.fullName }}</b><div class="pm-muted">{{ m.jobTitle }} · {{ m.unitName }}</div></div></div>
             <small class="pm-muted">{{ m.today.label }}</small>
             <small v-if="!m.direct && m.managerName" class="pm-muted">مديره المباشر: {{ m.managerName }}</small>
             <small v-if="m.pending" style="color: #b45309">{{ m.pending }} طلب قيد الاعتماد</small>

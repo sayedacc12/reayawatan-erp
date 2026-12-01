@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { DataSource } from 'typeorm';
-import { today } from '../accounting/acc-core.service';
+import { addMonths, today } from '../accounting/acc-core.service';
+import { BankRecService } from '../accounting/bank-rec.service';
 import { AccountsService } from '../accounting/accounts.service';
 import { Account, AnalyticAccount } from '../accounting/entities/accounting.entity';
 import { EntriesService } from '../accounting/entries.service';
@@ -26,6 +28,7 @@ export class AccountingSeed {
     private readonly vouchers: VouchersService,
     private readonly entries: EntriesService,
     private readonly statements: StatementsService,
+    private readonly bankRecs: BankRecService,
   ) {}
 
   async run(team: DemoTeam) {
@@ -36,10 +39,12 @@ export class AccountingSeed {
     const year = Number(now.slice(0, 4));
     const month = Number(now.slice(5, 7));
     const overview = await this.setup.setup(admin, {
-      fiscalYear: year, startDate: `${year}-01-01`, endDate: `${year}-12-31`, isFirstYear: true,
+      isFirstYear: true,
       firstYearStart: `${year}-01-01`, firstYearEnd: `${year}-12-31`, taxNumber: '310123456700003',
     });
     const yearId = overview.years[0].id;
+    // مرحلة إتمام الصرف تُوقف أثناء بناء بيانات الأنظمة (لتكتمل سنداتها المعتمدة)، ثم تُفعَّل بأمثلتها في completionExamples
+    await this.masters.saveSettings(admin, { paymentCompletion: false });
 
     const chart = await this.db.getRepository(Account).find({ where: { organizationId: org }, order: { code: 'ASC' } });
     const acc = new Map(chart.map((a) => [a.code, a.id]));
@@ -157,13 +162,30 @@ export class AccountingSeed {
       lines: [{ accountId: id('4120300903'), debit: 1500, credit: 0, analytic: share('CC02') }, { accountId: id('2130200201'), debit: 0, credit: 1500 }],
     });
 
-    // سند قبض ملغي بعد اعتماده (اعتماد ثنائي): طلب المدير المالي واعتمده مدير النظام
+    // سند قبض ملغي بعد اعتماده (اعتماد ثنائي) بقيد عكسي، ويبقى قيده الأصلي مرحّلًا: طلب المدير المالي واعتمده مدير النظام
     const wrong = await this.vouchers.create(admin, 'receipt', {
       voucherDate: dayOf(month, 2), partyName: 'متبرع (سند مكرر)', amount: 1000, purpose: 'تبرع عام', method: 'cash', cashAccountId: box.id, counterAccountId: id('3110200201'),
     });
     await approveAll(wrong.id, 2);
     await this.vouchers.request(finance, wrong.id, { kind: 'cancel', reason: 'السند مكرر لنفس الإيصال' });
     await this.vouchers.decideRequest(admin, wrong.id, { decision: 'approve' });
+
+    // تعديل سند قبض معتمد بقيد عكسي (اعتماد ثنائي): طلب المدير المالي واعتمده مدير النظام، فسُجل قيد عكسي
+    // وأُلغي السند الأول وبقي ظاهرًا، ثم عُدّلت النسخة الجديدة (اسم المتبرع والمبلغ) واعتُمدت برقم جديد
+    const typo = await this.vouchers.create(admin, 'receipt', {
+      voucherDate: dayOf(month, 3), partyName: 'خالد المطيري', amount: 2500, purpose: 'تبرع لبرنامج إفطار صائم', method: 'transfer', methodRef: `TRX-${year}-AM1`,
+      cashAccountId: rajhi.id, counterAccountId: id('3110200401'),
+    });
+    await approveAll(typo.id, 2);
+    await this.vouchers.request(finance, typo.id, { kind: 'amend', reason: 'اسم المتبرع الصحيح خالد بن سعد المطيري، والمبلغ 2,750 ريالًا حسب كشف البنك' });
+    const amended = await this.vouchers.decideRequest(admin, typo.id, { decision: 'approve' });
+    if (amended.amendedTo) {
+      await this.vouchers.update(admin, amended.amendedTo.id, {
+        voucherDate: dayOf(month, 3), partyName: 'خالد بن سعد المطيري', amount: 2750, purpose: 'تبرع لبرنامج إفطار صائم', method: 'transfer', methodRef: `TRX-${year}-AM1`,
+        cashAccountId: rajhi.id, counterAccountId: id('3110200401'),
+      });
+      await approveAll(amended.amendedTo.id, 2);
+    }
 
     // سند قبض من عميل مسجل: الحساب المقابل يُؤخذ تلقائيًا من ملف العميل
     const fromStore = await this.vouchers.create(admin, 'receipt', {
@@ -221,6 +243,118 @@ export class AccountingSeed {
   }
 
   /** إغلاق الشهور السابقة بالتسلسل (حتى الشهر قبل الماضي). يُستدعى بعد الأنظمة التي ترحّل قيودًا في الشهور السابقة (الأصول الثابتة) */
+  /**
+   * مرحلة «إتمام الصرف» بعد اكتمال بيانات كل الأنظمة: تُفعَّل، ثم ثلاثة سندات صرف في الشهر الحالي:
+   * سند ينتظر إرفاق مستند البنك (يظهر مهمة في جرس المهام) ومعه مرفق اختياري، وسند أُتم صرفه بإشعار حوالة فرُحّل قيده،
+   * وسند نقدي حدد له المحاسب «لا يوجد مستند إتمام صرف» فرُحّل مباشرة بعد الاعتماد.
+   */
+  async completionExamples(team: DemoTeam) {
+    const { admin } = team;
+    const org = admin.organizationId;
+    await this.masters.saveSettings(admin, { paymentCompletion: true });
+    const code = async (c: string) => (await this.db.getRepository(Account).findOneOrFail({ where: { organizationId: org, code: c } })).id;
+    const cash: { id: string; kind: string; name: string }[] = await this.db.query(
+      'SELECT id, kind, name FROM acc_cash_accounts WHERE organization_id = $1 AND is_active ORDER BY created_at', [org]);
+    const bank = cash.find((c) => c.kind === 'bank')!;
+    const box = cash.find((c) => c.kind === 'cash') ?? bank;
+    const cc = (await this.db.getRepository(AnalyticAccount).findOneOrFail({ where: { organizationId: org, code: 'CC02' } })).id;
+    const date = today();
+    const base = { voucherDate: date, sourceType: 'manual' as const, analytic: [{ analyticId: cc, percent: 100 }] };
+    const pdf = (name: string, line: string) => demoPdf(name, line);
+    const approve = async (vid: string) => {
+      await this.vouchers.submit(admin, vid);
+      const v = await this.vouchers.get(admin, vid);
+      if (v.status === 'pending') await this.vouchers.decide(admin, vid, { decision: 'approve' });
+    };
+
+    const waiting = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'مؤسسة البركة للمواد الغذائية', amount: 4850, purpose: 'توريد سلال رمضانية للأسر المستفيدة', method: 'transfer',
+      methodRef: 'TRF-DEMO-2201', cashAccountId: bank.id, counterAccountId: await code('4210200401'),
+    });
+    await this.vouchers.attach(admin, waiting.id, pdf('عرض سعر السلال الرمضانية.pdf', 'Quotation - Ramadan food baskets (demo)'));
+    await approve(waiting.id);
+
+    const done = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'شركة الإعمار للخدمات', amount: 2300, purpose: 'صيانة مكيفات مقر الشركة', method: 'transfer',
+      methodRef: 'TRF-DEMO-2202', cashAccountId: bank.id, counterAccountId: await code('4120300101'),
+    });
+    await approve(done.id);
+    await this.vouchers.complete(admin, done.id, pdf('إشعار حوالة بنكية.pdf', 'Bank transfer advice TRF-DEMO-2202 (demo)'), 'إشعار الحوالة من البنك برقم العملية TRF-DEMO-2202');
+
+    const noDoc = await this.vouchers.create(admin, 'payment', {
+      ...base, partyName: 'مكتبة الرواد', amount: 180, purpose: 'أدوات مكتبية نثرية', method: 'cash',
+      cashAccountId: box.id, counterAccountId: await code('4120300101'), noCompletionDoc: true,
+    });
+    await approve(noDoc.id);
+  }
+
+  /**
+   * التسويات البنكية لحساب الراجحي: تسويتان معتمدتان للشهرين السابقين، وتسوية الشهر الحالي مسودة.
+   * كشف البنك يُبنى من حركات الدفاتر نفسها ويُرفع بنموذج Excel عبر خدمة التسويات، مع ترك بنود معلقة واقعية:
+   * سند صرف لم يظهر في البنك (يُرحَّل ثم يُطابق في الشهر التالي)، ورسوم بنكية لم تُسجل (تُرحَّل كبند)،
+   * وخصم في كشف الشهر الحالي يخص سند صرف بانتظار إتمام الصرف. لا تُنشأ أي قيود.
+   */
+  async bankRecExamples(team: DemoTeam) {
+    const { admin } = team;
+    const org = admin.organizationId;
+    const [bank] = await this.db.query(`SELECT id, gl_account_id FROM acc_cash_accounts WHERE organization_id = $1 AND kind = 'bank' ORDER BY created_at LIMIT 1`, [org]);
+    if (!bank) return;
+    const now = today().slice(0, 7);
+    const months = [-2, -1, 0].map((k) => addMonths(`${now}-01`, k).slice(0, 7));
+    const end = (m: string) => { const d = addMonths(`${m}-01`, 1); return new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10); };
+    const sheet = async (rows: { date: string; description: string; reference: string | null; amount: number }[]) => {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('كشف البنك');
+      ws.addRow(['التاريخ', 'الوصف', 'المرجع', 'سحب (مدين)', 'إيداع (دائن)']);
+      for (const r of rows) ws.addRow([r.date, r.description, r.reference ?? '', r.amount < 0 ? -r.amount : '', r.amount > 0 ? r.amount : '']);
+      const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+      return { buffer, size: buffer.length, originalname: 'bank-statement.xlsx', mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as Express.Multer.File;
+    };
+    let opening: number | null = null;
+    let keepOut: string | null = null;
+    for (const [i, m] of months.entries()) {
+      let rec = await this.bankRecs.create(admin, i === 0
+        ? { cashAccountId: bank.id, month: m, statementOpening: 0 }
+        : { cashAccountId: bank.id });
+      if (i === 0) {
+        // الرصيد الافتتاحي للكشف = رصيد الدفاتر قبل البداية (لا بنود افتتاحية)
+        rec = await this.bankRecs.updateHeader(admin, rec.id, { statementOpening: rec.totals.bookOpening });
+        opening = rec.totals.bookOpening;
+      }
+      const book = rec.lines.filter((l) => l.side === 'book' && l.origin === 'ledger');
+      const carried = rec.lines.filter((l) => l.side === 'book' && l.origin === 'carried');
+      // سند صرف واحد من هذا الشهر لا يظهر في البنك (يُرحَّل)، والبنود المرحّلة من الشهر السابق تظهر الآن
+      const out = i < 2 ? [...book].reverse().find((l) => l.amount < 0) : undefined;
+      keepOut = out?.id ?? null;
+      const rows = [...carried, ...book.filter((l) => l.id !== keepOut)].map((l) => ({
+        date: l.lineDate < `${m}-01` ? `${m}-02` : l.lineDate, description: l.description.slice(0, 120), reference: l.reference, amount: l.amount,
+      }));
+      if (i === 0) rows.push({ date: end(m), description: 'رسوم خدمات بنكية شهرية', reference: null, amount: -35 });
+      if (i === 2) {
+        const [w] = await this.db.query(`SELECT amount, method_ref FROM acc_vouchers WHERE organization_id = $1 AND status = 'completing' AND cash_account_id = $2 LIMIT 1`, [org, bank.id]);
+        if (w) rows.push({ date: today(), description: 'تحويل صادر', reference: w.method_ref, amount: -Number(w.amount) });
+      }
+      if (!rows.length) rows.push({ date: `${m}-01`, description: 'عمولة كشف حساب', reference: null, amount: -5 });
+      await this.bankRecs.importStatement(admin, rec.id, await sheet(rows));
+      const cents = rows.reduce((s, r) => s + Math.round(r.amount * 100), 0);
+      const closing = Math.round((Number(i === 0 ? opening : rec.totals.statementOpening) * 100) + cents) / 100;
+      rec = await this.bankRecs.updateHeader(admin, rec.id, { statementClosing: closing });
+      rec = await this.bankRecs.refresh(admin, rec.id);
+      // ما لم تطابقه الآلية (مبالغ متكررة في نفس الفترة) يُطابق يدويًا بالمبلغ والوصف
+      for (const b of rec.lines.filter((x) => x.side === 'bank' && x.origin === 'statement' && !x.matchGroup)) {
+        const k = rec.lines.find((x) => x.side === 'book' && !x.matchGroup && x.amount === b.amount && x.description.slice(0, 120) === b.description);
+        if (k) rec = await this.bankRecs.match(admin, rec.id, [b.id, k.id]);
+      }
+      for (const l of rec.lines.filter((x) => !x.matchGroup && !x.category && x.side === 'bank' && !x.suggestion)) {
+        rec = await this.bankRecs.updateLine(admin, rec.id, l.id, { category: l.amount < 0 ? 'bank_charge' : 'unrecorded_credit' });
+      }
+      if (i < 2) {
+        await this.bankRecs.submit(admin, rec.id);
+        await this.bankRecs.approve(admin, rec.id, 'اعتماد تجريبي');
+      }
+    }
+  }
+
   async closeMonths(team: DemoTeam) {
     const now = today();
     const year = Number(now.slice(0, 4));
@@ -234,4 +368,26 @@ export class AccountingSeed {
       boardDecision: null, notes: 'مشروع تجريبي يُرفع لمجلس المديرين مع الميزانية السنوية',
     });
   }
+}
+
+/** ملف PDF صغير صالح للعرض (مرفق تجريبي) بصيغة ملف multer كما يصل من المتصفح */
+function demoPdf(name: string, line: string): Express.Multer.File {
+  const text = line.replace(/[()\\]/g, '');
+  const stream = `BT /F1 14 Tf 60 760 Td (${text}) Tj ET`;
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(body.length); body += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = body.length;
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  const buffer = Buffer.from(body, 'latin1');
+  // multer يقرأ اسم الملف latin1، والتخزين يعيده إلى utf8
+  return { buffer, size: buffer.length, originalname: Buffer.from(name, 'utf8').toString('latin1'), mimetype: 'application/pdf' } as Express.Multer.File;
 }

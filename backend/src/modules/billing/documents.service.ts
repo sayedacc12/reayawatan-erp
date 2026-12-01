@@ -15,8 +15,10 @@ import {
 } from './billing-core.service';
 import { CatalogService } from './catalog.service';
 import { ZatcaService } from './zatca.service';
+import { ZatcaRejection, ZatcaSender } from './zatca-send.service';
+import { Terms, daysBetween, openInstallments, schedule } from './billing-terms';
 import {
-  BlCustomer, BlDocument, BlItem, BlSettings, BuyerSnapshot, DOC_KINDS, DOC_STATUS, DOC_TYPES, DocKind, DocStatus, DocType, ISSUED, VAT_CATEGORIES, ZATCA_ENVS,
+  BlCustomer, BlDocument, BlItem, BlSettings, BuyerSnapshot, DOC_KINDS, DOC_STATUS, DOC_TYPES, DocKind, DocStatus, DocType, ISSUED, VAT_CATEGORIES, ZATCA_ENVS, ZATCA_SEND_STATUS, PAYMENT_TERMS,
 } from './entities/billing.entity';
 
 const can = (a: OrgUser, code: string) => a.isSuperadmin || a.permissions.includes(code);
@@ -26,11 +28,19 @@ export const canReadBilling = (a: OrgUser) => READ.some((x) => can(a, x)) || can
 export const isBillingStaff = (a: OrgUser) => READ.some((x) => can(a, x));
 /** إخفاء رقم الهوية أو السجل عن غير موظفي الفوترة: تظهر آخر 4 خانات فقط */
 export const maskId = (v: string | null | undefined) => (v ? `${'•'.repeat(Math.max(0, v.length - 4))}${v.slice(-4)}` : v ?? null);
-const PENDING_VOUCHER = ['draft', 'pending', 'returned'];
+export const PENDING_VOUCHER = ['draft', 'pending', 'returned', 'completing'];
+/** المحجوز على فاتورة: سندات القبض قيد الاعتماد وطلبات إعدام الدين المعلقة (بالهللات) */
+export async function heldOn(em: EntityManager, org: string, documentId: string) {
+  const [{ held }] = await em.query(
+    `SELECT (SELECT COALESCE(SUM(amount), 0) FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'billing' AND source_ref = $2::text AND status = ANY($3))
+          + (SELECT COALESCE(SUM(amount), 0) FROM bl_writeoffs WHERE organization_id = $1 AND document_id = $2::uuid AND status = 'pending') AS held`,
+    [org, documentId, PENDING_VOUCHER]);
+  return toH(held);
+}
 
 /** المتبقي للتحصيل على الفاتورة: الإجمالي + الإشعارات المدينة − الإشعارات الدائنة − المحصّل */
-export const outstandingOf = (d: Pick<BlDocument, 'kind' | 'total' | 'debitedAmount' | 'creditedAmount' | 'paidAmount'>) =>
-  d.kind === 'invoice' ? fromH(toH(d.total) + toH(d.debitedAmount) - toH(d.creditedAmount) - toH(d.paidAmount)) : 0;
+export const outstandingOf = (d: Pick<BlDocument, 'kind' | 'total' | 'debitedAmount' | 'creditedAmount' | 'paidAmount' | 'writtenOffAmount'>) =>
+  d.kind === 'invoice' ? fromH(toH(d.total) + toH(d.debitedAmount) - toH(d.creditedAmount) - toH(d.paidAmount) - toH(d.writtenOffAmount ?? 0)) : 0;
 
 /**
  * فواتير المبيعات والإشعارات الدائنة والمدينة:
@@ -42,7 +52,7 @@ export const outstandingOf = (d: Pick<BlDocument, 'kind' | 'total' | 'debitedAmo
 export class DocumentsService implements OnModuleInit {
   constructor(
     private readonly db: DataSource, private readonly core: BillingCore, private readonly catalog: CatalogService,
-    private readonly entries: EntriesService, private readonly vouchers: VouchersService, private readonly zatca: ZatcaService,
+    private readonly entries: EntriesService, private readonly vouchers: VouchersService, private readonly zatca: ZatcaService, private readonly sender: ZatcaSender,
   ) {}
 
   onModuleInit() {
@@ -77,13 +87,13 @@ export class DocumentsService implements OnModuleInit {
   }
 
   /** نوع الفاتورة حسب وضع الشركة ونوع العميل */
-  private resolveType(s: BlSettings, dto: DocDto, customer: BlCustomer | null): DocType {
+  resolveType(s: BlSettings, dto: DocDto, customer: BlCustomer | null): DocType {
     const mode = modeOn(s, taxPoint(blToday(), dto.supplyDate));
     if (mode === 'unregistered' && s.mode !== 'unregistered') {
       if (dto.docType && dto.docType !== 'nontax') throw new BadRequestException(`التسجيل في الضريبة ينفذ في ${s.vatEffectiveFrom}، فالفاتورة قبله فاتورة عادية بلا ضريبة`);
       return 'nontax';
     }
-    if (mode === 'unregistered') {
+    if (s.mode === 'unregistered') {
       if (dto.docType && dto.docType !== 'nontax') throw new BadRequestException('الشركة غير مسجلة في الضريبة، فتصدر فواتير عادية بلا ضريبة');
       return 'nontax';
     }
@@ -105,7 +115,7 @@ export class DocumentsService implements OnModuleInit {
   }
 
   /** سطور المستند من المدخلات: الصنف يحدد الفئة والحساب والوصف الافتراضي، وسطور الإشعار الدائن من الفاتورة الأصلية */
-  private async buildLines(em: EntityManager, org: string, s: BlSettings, dto: DocDto, ref: BlDocument | null): Promise<LineInput[]> {
+  async buildLines(em: EntityManager, org: string, s: BlSettings, dto: DocDto, ref: BlDocument | null): Promise<LineInput[]> {
     const out: LineInput[] = [];
     for (const [i, l] of dto.lines.entries()) {
       const n = i + 1;
@@ -158,10 +168,8 @@ export class DocumentsService implements OnModuleInit {
    * فلا يصير المحصّل أكبر من صافي الفاتورة (لا توجد بعد دورة رد مبالغ للعملاء).
    */
   private async assertCreditRoom(em: EntityManager, ref: BlDocument, totalH: number) {
-    const [{ pending }] = await em.query(
-      `SELECT COALESCE(SUM(amount), 0)::numeric AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'billing' AND source_ref = $2 AND status = ANY($3)`,
-      [ref.organizationId, ref.id, PENDING_VOUCHER]);
-    const roomH = toH(outstandingOf(ref)) - toH(pending);
+    // المحجوز: سندات القبض قيد الاعتماد وطلبات إعدام الدين المعلقة
+    const roomH = toH(outstandingOf(ref)) - (await heldOn(em, ref.organizationId, ref.id));
     if (totalH > roomH) {
       throw new BadRequestException(`الإشعار الدائن (${fromH(totalH)}) أكبر من المتبقي على الفاتورة بعد التحصيل والسندات قيد الاعتماد (${fromH(Math.max(0, roomH))})`);
     }
@@ -169,7 +177,7 @@ export class DocumentsService implements OnModuleInit {
 
   // ---------------- الإنشاء والتعديل ----------------
 
-  private async save(a: OrgUser, dto: DocDto, id: string | null) {
+  private async save(a: OrgUser, dto: DocDto, id: string | null, after?: (em: EntityManager, docId: string) => Promise<void>) {
     const org = a.organizationId;
     const s = await this.core.settings(org);
     if (s.mode === 'off') throw new BadRequestException('فعّل نظام الفوترة واختر وضع الشركة الضريبي من الإعدادات أولًا');
@@ -198,10 +206,19 @@ export class DocumentsService implements OnModuleInit {
         await this.assertCreditLimits(em, ref, calc, id);
         await this.assertCreditRoom(em, ref, toH(calc.total));
       }
+      // شروط الدفع: من الفاتورة، ثم ملف العميل، ثم إعدادات الشركة. الإشعار الدائن لا استحقاق له، والمدين يتبع فاتورته
+      const terms = this.terms(s, dto, customer, ref);
+      // موظف المبيعات: المختار، وإلا موظف الفاتورة الأصلية أو العميل أو من أنشأها. التعديل بلا اختيار يبقيه كما هو
+      const keepSp = !!id && dto.salespersonId === undefined;
+      const sp = dto.salespersonId ? await this.core.salesperson(org, dto.salespersonId, em)
+        : dto.salespersonId === null || keepSp ? null
+        : await this.core.salesperson(org, ref?.salespersonId ?? customer?.salespersonId ?? a.id, em).catch(() => null);
       const body = {
         kind: dto.kind, docType, customerId: customer?.id ?? null, buyer, refId: ref?.id ?? null, reason: dto.kind === 'invoice' ? null : dto.reason ?? null,
-        supplyDate: dto.supplyDate ?? null, dueDate: dto.kind === 'credit_note' ? null : dto.dueDate ?? addDays(blToday(), s.paymentDays),
+        supplyDate: dto.supplyDate ?? null, ...terms,
+        dueDate: dto.kind === 'credit_note' ? null : schedule(terms, calc.total, blToday()).at(-1)!.dueDate, installments: [],
         analyticId: dto.analyticId ?? ref?.analyticId ?? null, notes: dto.notes ?? null, ...calc,
+        ...(keepSp ? {} : { salespersonId: sp?.id ?? null, salespersonName: sp?.fullName ?? null }),
       };
       let d: BlDocument;
       if (id) {
@@ -222,13 +239,27 @@ export class DocumentsService implements OnModuleInit {
         });
       }
       const saved = await em.getRepository(BlDocument).save(d);
+      if (after) await after(em, saved.id);
       return saved.id;
     });
   }
 
-  async create(a: OrgUser, dto: DocDto) {
+  /** شروط الدفع للمستند. تاريخ استحقاق مكتوب بدل الأيام يُحوّل لأيام من اليوم (للتوافق مع الشاشات السابقة) */
+  private terms(s: BlSettings, dto: DocDto, customer: BlCustomer | null, ref: BlDocument | null): Terms {
+    if (dto.kind === 'credit_note') return { paymentTerm: 'cash', paymentDays: 0, installmentCount: 1, installmentMonths: 1 };
+    if (ref) return { paymentTerm: ref.paymentTerm === 'installments' ? 'net' : ref.paymentTerm, paymentDays: ref.paymentDays, installmentCount: 1, installmentMonths: 1 };
+    const paymentTerm = dto.paymentTerm ?? customer?.paymentTerm ?? s.paymentTerm ?? 'net';
+    let paymentDays = dto.paymentDays ?? customer?.paymentDays ?? s.paymentDays;
+    if (dto.paymentDays === undefined && dto.dueDate) paymentDays = Math.max(0, daysBetween(blToday(), dto.dueDate));
+    const installmentCount = paymentTerm === 'installments' ? dto.installmentCount ?? 3 : 1;
+    if (paymentTerm === 'installments' && installmentCount < 2) throw new BadRequestException('الأقساط اثنان على الأقل');
+    return { paymentTerm, paymentDays: paymentTerm === 'cash' ? 0 : paymentDays, installmentCount, installmentMonths: paymentTerm === 'installments' ? dto.installmentMonths ?? 1 : 1 };
+  }
+
+  /** after: خطوة إضافية في معاملة الإنشاء نفسها (مثل ربط عرض السعر بالفاتورة)، فإن فشلت لا يُنشأ المستند */
+  async create(a: OrgUser, dto: DocDto, after?: (em: EntityManager, docId: string) => Promise<void>) {
     if (!can(a, P.invoices)) throw new ForbiddenException('لا تملك صلاحية إنشاء الفواتير');
-    return this.get(a, await this.save(a, dto, null));
+    return this.get(a, await this.save(a, dto, null, after));
   }
 
   async update(a: OrgUser, id: string, dto: DocDto) {
@@ -260,6 +291,7 @@ export class DocumentsService implements OnModuleInit {
     await this.db.transaction(async (em) => {
       const d = await this.lock(em, a.organizationId, id);
       if (d.status !== 'pending') throw new ConflictException('المستند لا ينتظر الإصدار');
+      if (d.zatcaStatus === 'clearing' || d.zatcaStatus === 'cleared') throw new ConflictException('أُرسل المستند لمنصة «فاتورة» للتخليص، فأكمل إصداره ولا يُعاد أو يُلغى');
       d.status = 'draft';
       d.returnReason = reason;
       d.log = [...d.log, logEntry('إعادة للتعديل', a.fullName, reason)];
@@ -275,6 +307,7 @@ export class DocumentsService implements OnModuleInit {
       const d = await this.lock(em, a.organizationId, id);
       if (ISSUED.includes(d.status)) throw new ConflictException('المستند الصادر لا يُلغى ولا يُحذف. لتصحيحه أصدر إشعارًا دائنًا عليه');
       if (d.status === 'cancelled') throw new ConflictException('المستند ملغى بالفعل');
+      if (d.zatcaStatus === 'clearing' || d.zatcaStatus === 'cleared') throw new ConflictException('أُرسل المستند لمنصة «فاتورة» للتخليص، فأكمل إصداره ولا يُعاد أو يُلغى');
       d.status = 'cancelled';
       d.returnReason = reason;
       d.log = [...d.log, logEntry('إلغاء قبل الإصدار', a.fullName, reason)];
@@ -288,71 +321,109 @@ export class DocumentsService implements OnModuleInit {
   /**
    * إصدار المستند: يُثبت تاريخه ووقته وبيانات البائع والمشتري، ويُسند له المعرّف الفريد والعداد ورمز QR،
    * ويُنشأ قيده في النظام المالي داخل المعاملة نفسها. المصدِر غير من أنشأ المستند أو عدّله أو أرسله.
+   *
+   * بعد تفعيل الإرسال لمنصة «فاتورة» تمر الفاتورة الضريبية (B2B) بثلاث خطوات، ولا تُفتح معاملة أثناء الاتصال بالمنصة:
+   * 1) معاملة قصيرة تتحقق من كل شروط الإصدار وتوقّع المستند وتحجز عداده وبصمته (حالة «جارٍ التخليص»).
+   * 2) الإرسال للمنصة خارج أي معاملة.
+   * 3) عند القبول: معاملة الإصدار والقيد. عند الرفض يبقى المستند بانتظار الإصدار، ويُعاد توقيعه عند إصداره بعد التصحيح.
+   *    وعند تعذر الاتصال يبقى محجوزًا، وإعادة الإصدار ترسل الملف الموقّع نفسه دون توقيع جديد (فلا تتكرر فاتورة لدى المنصة).
    */
   async issue(a: OrgUser, id: string, dto: IssueDto) {
     const org = a.organizationId;
     if (!can(a, P.issue)) throw new ForbiddenException('لا تملك صلاحية إصدار الفواتير');
     await this.find(org, id);
-    const s = await this.core.settings(org);
+    let step = await this.db.transaction((em) => this.issueTx(em, a, id, dto));
+    if (step === 'clear') {
+      const out = await this.sender.clearReserved(org, id, a.fullName);
+      if (out.kind === 'rejected') throw new ZatcaRejection(out.response.errors, false);
+      if (out.kind === 'retry') throw new ZatcaRejection(out.response.errors, true);
+      step = await this.db.transaction((em) => this.issueTx(em, a, id, dto));
+    }
+    // الإبلاغ عن المبسطة بعد حفظ الإصدار (خارج المعاملة)، ويعيده الطابور تلقائيًا إن تعذر
+    if (step === 'report' && !process.env.JEST_WORKER_ID) void this.sender.sendOne(org, id, false, 'النظام').catch(() => undefined);
+    return this.get(a, id);
+  }
+
+  /** خطوة الإصدار داخل معاملة: clear = حُجز للتخليص ويُرسل الآن، report = صدر ودخل طابور الإبلاغ، done = صدر */
+  private async issueTx(em: EntityManager, a: OrgUser, id: string, dto: IssueDto): Promise<'clear' | 'report' | 'done'> {
+    const org = a.organizationId;
+    // الإعدادات تُقرأ داخل المعاملة بقفل مشترك، فلا يتغير وضع الإرسال أثناء الإصدار
+    await this.core.settings(org);
+    const s = await em.getRepository(BlSettings).createQueryBuilder('s').setLock('pessimistic_read').where('s.organization_id = :org', { org }).getOneOrFail();
     this.core.assertReady(s);
+    const d = await this.lock(em, org, id);
+    if (d.status !== 'pending') throw new ConflictException(d.status === 'draft' ? 'أرسل المستند للإصدار أولًا' : 'المستند لا ينتظر الإصدار');
+    if (s.separateIssuer && !a.isSuperadmin && (d.createdById === a.id || d.editorIds.includes(a.id))) throw new ForbiddenException('لا يصدر الموظف مستندًا أنشأه أو عدّله أو أرسله بنفسه (فصل المهام)');
+    // مستند محجوز للتخليص أو خُلّص: يُكمل بملفه الموقّع وتاريخه دون تغيير
+    const reserved = d.zatcaStatus === 'clearing' || d.zatcaStatus === 'cleared';
+    if (d.zatcaStatus === 'clearing') return 'clear';
     const today = blToday();
-    if (dto.date && s.mode === 'integrated' && dto.date !== today) throw new BadRequestException('بعد الربط مع منصة «فاتورة» يكون تاريخ الإصدار هو اليوم');
-    const date = dto.date ?? today;
+    if (!reserved && dto.date && s.mode === 'integrated' && dto.date !== today) throw new BadRequestException('بعد الربط مع منصة «فاتورة» يكون تاريخ الإصدار هو اليوم');
+    const date = reserved ? d.issueDate : dto.date ?? today;
     if (date > today) throw new BadRequestException('تاريخ الإصدار في المستقبل');
-    await this.db.transaction(async (em) => {
-      // الإعدادات تُقرأ ثانية بقفل مشترك: لا يتغير تاريخ النفاذ أو الوضع بين الفحص والإصدار
-      const s = await em.getRepository(BlSettings).createQueryBuilder('s').setLock('pessimistic_read').where('s.organization_id = :org', { org }).getOneOrFail();
-      this.core.assertReady(s);
-      const d = await this.lock(em, org, id);
-      if (d.status !== 'pending') throw new ConflictException(d.status === 'draft' ? 'أرسل المستند للإصدار أولًا' : 'المستند لا ينتظر الإصدار');
-      if (s.separateIssuer && !a.isSuperadmin && (d.createdById === a.id || d.editorIds.includes(a.id))) throw new ForbiddenException('لا يصدر الموظف مستندًا أنشأه أو عدّله أو أرسله بنفسه (فصل المهام)');
-      // الوضع الفعلي في تاريخ استحقاق الضريبة: قبل نفاذ التسجيل لا تصدر فاتورة ضريبية ولا تُحصّل ضريبة.
-      // الإشعار على فاتورة عادية صدرت قبل نفاذ التسجيل يتبعها بلا ضريبة.
-      const mode = modeOn(s, d.kind === 'invoice' ? taxPoint(date, d.supplyDate) : date);
-      const pre = s.mode !== 'unregistered' && mode === 'unregistered';
-      if (!(d.kind !== 'invoice' && d.docType === 'nontax' && s.mode !== 'unregistered')) {
-        if (mode === 'unregistered' && d.docType !== 'nontax') {
-          throw new ConflictException(pre
-            ? `التسجيل في الضريبة ينفذ في ${s.vatEffectiveFrom}، ولا تُحصّل ضريبة قبله. أعد المستند للمسودة وأعد حفظه كفاتورة عادية، أو أصدره بتاريخ ${s.vatEffectiveFrom} أو بعده`
-            : 'الشركة غير مسجلة في الضريبة الآن، فأعد المستند للمسودة وأعد حفظه كفاتورة عادية');
-        }
-        if (mode !== 'unregistered' && d.docType === 'nontax') throw new ConflictException('الشركة مسجلة في الضريبة في تاريخ الإصدار، فأعد المستند للمسودة وأعد حفظه كفاتورة ضريبية');
+    // الوضع الفعلي في تاريخ استحقاق الضريبة: قبل نفاذ التسجيل لا تصدر فاتورة ضريبية ولا تُحصّل ضريبة.
+    // الإشعار على فاتورة عادية صدرت قبل نفاذ التسجيل يتبعها بلا ضريبة.
+    const mode = modeOn(s, d.kind === 'invoice' ? taxPoint(date, d.supplyDate) : date);
+    const pre = s.mode !== 'unregistered' && mode === 'unregistered';
+    if (!reserved && !(d.kind !== 'invoice' && d.docType === 'nontax' && s.mode !== 'unregistered')) {
+      if (mode === 'unregistered' && d.docType !== 'nontax') {
+        throw new ConflictException(pre
+          ? `التسجيل في الضريبة ينفذ في ${s.vatEffectiveFrom}، ولا تُحصّل ضريبة قبله. أعد المستند للمسودة وأعد حفظه كفاتورة عادية، أو أصدره بتاريخ ${s.vatEffectiveFrom} أو بعده`
+          : 'الشركة غير مسجلة في الضريبة الآن، فأعد المستند للمسودة وأعد حفظه كفاتورة عادية');
       }
-      let ref: BlDocument | null = null;
-      if (d.refId) {
-        ref = await this.lock(em, org, d.refId);
-        if (!ISSUED.includes(ref.status)) throw new ConflictException('الفاتورة الأصلية ليست صادرة');
-        if (date < ref.issueDate) throw new BadRequestException('تاريخ الإشعار قبل تاريخ الفاتورة الأصلية');
-        if (d.kind === 'credit_note') {
-          await this.assertCreditLimits(em, ref, d, d.id);
-          await this.assertCreditRoom(em, ref, toH(d.total));
-        }
+      if (mode !== 'unregistered' && d.docType === 'nontax') throw new ConflictException('الشركة مسجلة في الضريبة في تاريخ الإصدار، فأعد المستند للمسودة وأعد حفظه كفاتورة ضريبية');
+    }
+    let ref: BlDocument | null = null;
+    if (d.refId) {
+      ref = await this.lock(em, org, d.refId);
+      if (!ISSUED.includes(ref.status)) throw new ConflictException('الفاتورة الأصلية ليست صادرة');
+      if (date < ref.issueDate) throw new BadRequestException('تاريخ الإشعار قبل تاريخ الفاتورة الأصلية');
+      if (d.kind === 'credit_note') {
+        await this.assertCreditLimits(em, ref, d, d.id);
+        await this.assertCreditRoom(em, ref, toH(d.total));
       }
-      // بيانات المشتري تُحدّث من ملف العميل لحظة الإصدار (للفاتورة)، وتُؤخذ من الأصلية للإشعار
-      let customer: BlCustomer | null = null;
-      if (d.customerId) {
-        // قفل العميل يمنع إنشاء شريكين له من إصدارين متزامنين، والشريك يُنشأ بعد اجتياز فحوص الإصدار فقط
-        customer = await em.getRepository(BlCustomer).createQueryBuilder('c').setLock('pessimistic_write')
-          .where('c.id = :id AND c.organization_id = :org', { id: d.customerId, org }).getOne();
-        if (!customer) throw new NotFoundException('العميل غير موجود');
-      }
+    }
+    // بيانات المشتري تُحدّث من ملف العميل لحظة الإصدار (للفاتورة)، وتُؤخذ من الأصلية للإشعار
+    let customer: BlCustomer | null = null;
+    if (d.customerId) {
+      // قفل العميل يمنع إنشاء شريكين له من إصدارين متزامنين، والشريك يُنشأ بعد اجتياز فحوص الإصدار فقط
+      customer = await em.getRepository(BlCustomer).createQueryBuilder('c').setLock('pessimistic_write')
+        .where('c.id = :id AND c.organization_id = :org', { id: d.customerId, org }).getOne();
+      if (!customer) throw new NotFoundException('العميل غير موجود');
+    }
+    if (!reserved) {
       if (d.kind === 'invoice' && customer) d.buyer = buyerOf(customer);
       const problems = this.buyerProblems(d.docType, d.buyer);
       if (problems.length) throw new BadRequestException(`أكمل بيانات المشتري للفاتورة الضريبية: ${problems.join('، ')}`);
-      const seller = {
+      if (toH(d.vat) > 0 && !s.vatOutputAccountId) throw new BadRequestException('حدد حساب ضريبة المخرجات في إعدادات الفوترة');
+      if (d.kind !== 'credit_note' && customer?.creditLimit !== null && customer?.creditLimit !== undefined && d.paymentTerm !== 'cash') {
+        // قفل العميل حتى لا تتجاوز فاتورتان متزامنتان الحد معًا
+        await em.query('SELECT id FROM bl_customers WHERE organization_id = $1 AND id = $2 FOR UPDATE', [org, customer.id]);
+        const [{ open }] = await em.query(
+          `SELECT COALESCE(SUM(total + debited_amount - credited_amount - paid_amount - written_off_amount), 0)::numeric AS open
+             FROM bl_documents WHERE organization_id = $1 AND customer_id = $2 AND kind = 'invoice' AND status IN ('issued', 'partial') AND id <> $3`, [org, customer.id, d.id]);
+        if (toH(open) + toH(d.total) > toH(customer.creditLimit)) {
+          throw new BadRequestException(`${d.kind === 'invoice' ? 'تتجاوز الفاتورة' : 'يتجاوز الإشعار المدين'} حد ائتمان العميل (${customer.creditLimit}): المستحق عليه ${fromH(toH(open))}. حصّل منه أولًا أو اجعل الدفع نقدًا`);
+        }
+      }
+      const issuedAt = new Date();
+      // جدول الأقساط وتاريخ الاستحقاق يُحسبان من تاريخ الإصدار الفعلي
+      if (d.kind !== 'credit_note') {
+        d.installments = schedule(d, d.total, date);
+        d.dueDate = d.installments.at(-1)!.dueDate;
+      }
+      d.seller = {
         name: s.sellerName!, nameEn: s.sellerNameEn, vatNumber: d.docType === 'nontax' ? null : s.vatNumber, idType: s.idType, idNumber: s.idNumber, address: s.address,
         bank: d.kind === 'credit_note' ? null : await this.core.paymentBank(org, s.paymentCashAccountId, em),
       };
-      if (customer && s.customerCategoryId) await this.catalog.ensurePartner(em, a, customer, s.customerCategoryId, s.receivablesAccountId!);
-      const issuedAt = new Date();
       d.issueDate = date;
       d.issuedAt = issuedAt;
       d.uuid = randomUUID();
-      d.icv = await this.nextIcv(em, org);
+      // المستند الذي رفضته المنصة يحتفظ بعداده عند إعادة إصداره
+      d.icv = d.icv ?? await this.nextIcv(em, org);
       // تاريخ الإصدار لا يسبق آخر مستند صادر، فيبقى ترتيب العداد موافقًا لترتيب التواريخ
-      const [{ last }] = await em.query(`SELECT to_char(MAX(issue_date), 'YYYY-MM-DD') AS last FROM bl_documents WHERE organization_id = $1 AND icv IS NOT NULL`, [org]);
+      const [{ last }] = await em.query(`SELECT to_char(MAX(issue_date), 'YYYY-MM-DD') AS last FROM bl_documents WHERE organization_id = $1 AND icv IS NOT NULL AND id <> $2`, [org, d.id]);
       if (last && date < last) throw new BadRequestException(`تاريخ الإصدار قبل تاريخ آخر مستند صادر (${last})، فاختر ${last} أو بعده`);
-      d.seller = seller;
       d.issuedMode = mode;
       if (pre && d.kind === 'invoice' && s.vatEffectiveFrom && date >= s.vatEffectiveFrom) {
         d.log = [...d.log, logEntry('بلا ضريبة لأن تاريخ التوريد قبل نفاذ التسجيل', a.fullName, `التوريد ${d.supplyDate} والنفاذ ${s.vatEffectiveFrom}`)];
@@ -362,21 +433,34 @@ export class DocumentsService implements OnModuleInit {
         : null;
       // بعد الربط مع «فاتورة»: ملف إلكتروني موقّع وسلسلة بصمات ورمز QR بحقوله التسعة
       const signed = await this.zatca.signOnIssue(em, s, d, ref ? docCode(ref.kind, ref.docNo) : null);
-      d.entryId = (await this.postEntry(em, a, s, d, customer)).id;
-      d.status = 'issued';
-      d.issuedById = a.id;
-      d.issuedByName = a.fullName;
-      d.log = [...d.log, logEntry(`إصدار ${DOC_KINDS[d.kind]}`, a.fullName, `العداد ${d.icv}${signed ? '، ووُقّع ملفه الإلكتروني' : ''}`)];
-      await em.save(d);
-      if (ref) {
-        if (d.kind === 'credit_note') ref.creditedAmount = fromH(toH(ref.creditedAmount) + toH(d.total));
-        else ref.debitedAmount = fromH(toH(ref.debitedAmount) + toH(d.total));
-        ref.log = [...ref.log, logEntry(d.kind === 'credit_note' ? 'إشعار دائن عليها' : 'إشعار مدين عليها', a.fullName, `${docCode(d.kind, d.docNo)} بمبلغ ${d.total}`)];
-        await em.save(ref);
-        await this.refresh(em, ref.id, org);
+      if (mode === 'integrated' && d.docType !== 'nontax') {
+        if (!signed) throw new ConflictException('الإرسال لمنصة «فاتورة» مفعّل لكن الشهادة غير جاهزة. راجع شاشة الربط');
+        if (d.docType === 'standard') {
+          d.zatcaStatus = 'clearing';
+          d.zatcaNextAt = null;
+          d.log = [...d.log, logEntry('توقيع المستند وإرساله للتخليص', a.fullName, `العداد ${d.icv}`)];
+          await em.save(d);
+          return 'clear';
+        }
+        d.zatcaStatus = 'pending';
       }
-    });
-    return this.get(a, id);
+    }
+    if (customer && s.customerCategoryId) await this.catalog.ensurePartner(em, a, customer, s.customerCategoryId, s.receivablesAccountId!);
+    d.entryId = (await this.postEntry(em, a, s, d, customer)).id;
+    d.status = 'issued';
+    d.issuedById = a.id;
+    d.issuedByName = a.fullName;
+    const sent = d.zatcaStatus === 'cleared' ? '، وخلّصته منصة «فاتورة»' : d.zatcaStatus === 'pending' ? '، ودخل طابور الإبلاغ لمنصة «فاتورة»' : '';
+    d.log = [...d.log, logEntry(`إصدار ${DOC_KINDS[d.kind]}`, a.fullName, `العداد ${d.icv}${d.xml ? '، ووُقّع ملفه الإلكتروني' : ''}${sent}`)];
+    await em.save(d);
+    if (ref) {
+      if (d.kind === 'credit_note') ref.creditedAmount = fromH(toH(ref.creditedAmount) + toH(d.total));
+      else ref.debitedAmount = fromH(toH(ref.debitedAmount) + toH(d.total));
+      ref.log = [...ref.log, logEntry(d.kind === 'credit_note' ? 'إشعار دائن عليها' : 'إشعار مدين عليها', a.fullName, `${docCode(d.kind, d.docNo)} بمبلغ ${d.total}`)];
+      await em.save(ref);
+      await this.refresh(em, ref.id, org);
+    }
+    return d.zatcaStatus === 'pending' ? 'report' : 'done';
   }
 
   /**
@@ -414,15 +498,19 @@ export class DocumentsService implements OnModuleInit {
     if (dto.date > blToday()) throw new BadRequestException('تاريخ السند في المستقبل');
     const s = await this.core.settings(org);
     if (!s.receivablesAccountId) throw new BadRequestException('حدد حساب الذمم في إعدادات الفوترة');
-    await this.db.transaction(async (em) => {
+    await this.db.transaction((em) => this.collectTx(em, a, s, id, dto));
+    return this.get(a, id);
+  }
+
+  /** سند قبض على فاتورة داخل معاملة قائمة (يستخدمه التحصيل من الفاتورة، وتوزيع دفعة العميل على فواتيره) */
+  async collectTx(em: EntityManager, a: OrgUser, s: BlSettings, id: string, dto: CollectDto) {
+    const org = a.organizationId;
+    {
       const d = await this.lock(em, org, id);
-      if (d.kind !== 'invoice' || !['issued', 'partial'].includes(d.status)) throw new ConflictException('يُحصّل على فاتورة صادرة غير محصلة بالكامل');
+      if (d.kind !== 'invoice' || !['issued', 'partial'].includes(d.status)) throw new ConflictException(`يُحصّل على فاتورة صادرة غير محصلة بالكامل (${docCode(d.kind, d.docNo)})`);
       if (dto.date < d.issueDate) throw new BadRequestException('تاريخ السند قبل تاريخ الفاتورة');
-      const [{ pending }] = await em.query(
-        `SELECT COALESCE(SUM(amount), 0)::float AS pending FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'billing' AND source_ref = $2 AND status = ANY($3)`,
-        [org, d.id, PENDING_VOUCHER]);
-      const left = fromH(toH(outstandingOf(d)) - toH(pending));
-      if (toH(dto.amount) > toH(left)) throw new BadRequestException(`المبلغ أكبر من المتبقي للتحصيل (${Math.max(0, left)}) بعد السندات قيد الاعتماد`);
+      const left = fromH(toH(outstandingOf(d)) - (await heldOn(em, org, d.id)));
+      if (toH(dto.amount) > toH(left)) throw new BadRequestException(`المبلغ أكبر من المتبقي للتحصيل على ${docCode(d.kind, d.docNo)} (${Math.max(0, left)}) بعد السندات قيد الاعتماد وطلبات إعدام الدين المعلقة`);
       const c = await em.getRepository(CashAccount).findOne({ where: { id: dto.cashAccountId, organizationId: org } });
       if (!c || !c.isActive) throw new BadRequestException('الحساب البنكي أو الصندوق غير موجود أو موقوف');
       if (dto.method === 'cash' && c.kind !== 'cash') throw new BadRequestException('التحصيل النقدي يكون في صندوق');
@@ -441,8 +529,8 @@ export class DocumentsService implements OnModuleInit {
       });
       d.log = [...d.log, logEntry('إصدار سند قبض للتحصيل', a.fullName, `السند ${v.serial} بمبلغ ${amount}`)];
       await em.save(d);
-    });
-    return this.get(a, id);
+      return v;
+    }
   }
 
   private async onVoucher(em: EntityManager, v: Voucher) {
@@ -450,13 +538,13 @@ export class DocumentsService implements OnModuleInit {
   }
 
   /** المحصّل = سندات القبض المعتمدة، والحالة من المتبقي */
-  private async refresh(em: EntityManager, id: string, org: string) {
+  async refresh(em: EntityManager, id: string, org: string) {
     const d = await em.getRepository(BlDocument).findOne({ where: { id, organizationId: org } });
     if (!d || d.kind !== 'invoice' || !ISSUED.includes(d.status)) return;
     const [{ paid }] = await em.query(
       `SELECT COALESCE(SUM(amount), 0)::numeric AS paid FROM acc_vouchers WHERE organization_id = $1 AND source_type = 'billing' AND source_ref = $2 AND status = 'approved'`, [org, d.id]);
     const paidH = toH(paid);
-    const leftH = toH(d.total) + toH(d.debitedAmount) - toH(d.creditedAmount) - paidH;
+    const leftH = toH(d.total) + toH(d.debitedAmount) - toH(d.creditedAmount) - toH(d.writtenOffAmount) - paidH;
     if (leftH < 0) throw new ConflictException(`لا يُعتمد السند: التحصيل على ${docCode(d.kind, d.docNo)} يتجاوز صافي الفاتورة بعد الإشعارات بمبلغ ${fromH(-leftH)}`);
     const status: DocStatus = leftH <= 0 ? 'paid' : paidH > 0 ? 'partial' : 'issued';
     if (status === d.status && paidH === toH(d.paidAmount)) return;
@@ -476,25 +564,28 @@ export class DocumentsService implements OnModuleInit {
     const rows: Row[] = await this.db.query(
       `SELECT d.id, d.doc_no AS "docNo", d.kind, d.doc_type AS "docType", d.status, to_char(d.issue_date, 'YYYY-MM-DD') AS "issueDate", to_char(d.due_date, 'YYYY-MM-DD') AS "dueDate",
               d.taxable::float AS taxable, d.vat::float AS vat, d.total::float AS total, d.paid_amount::float AS "paidAmount", d.credited_amount::float AS "creditedAmount",
-              d.debited_amount::float AS "debitedAmount", d.icv, d.customer_id AS "customerId", COALESCE(d.buyer->>'name', c.name) AS "customerName",
+              d.debited_amount::float AS "debitedAmount", d.written_off_amount::float AS "writtenOffAmount", d.installments, d.salesperson_name AS "salespersonName", d.icv, d.customer_id AS "customerId", COALESCE(d.buyer->>'name', c.name) AS "customerName",
               r.doc_no AS "refNo", r.kind AS "refKind", d.ref_id AS "refId",
-              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.organization_id = d.organization_id AND v.source_type = 'billing' AND v.source_ref = d.id::text AND v.status IN ('draft', 'pending', 'returned')) AS "pendingCollect"
+              (SELECT COALESCE(SUM(v.amount), 0)::float FROM acc_vouchers v WHERE v.organization_id = d.organization_id AND v.source_type = 'billing' AND v.source_ref = d.id::text AND v.status IN ('draft', 'pending', 'returned', 'completing')) AS "pendingCollect"
          FROM bl_documents d LEFT JOIN bl_customers c ON c.id = d.customer_id AND c.organization_id = d.organization_id LEFT JOIN bl_documents r ON r.id = d.ref_id AND r.organization_id = d.organization_id
         WHERE d.organization_id = $1 AND ($2::text IS NULL OR d.status = $2) AND ($3::text IS NULL OR d.kind = $3) AND ($4::text IS NULL OR d.doc_type = $4)
           AND ($5::uuid IS NULL OR d.customer_id = $5::uuid) AND ($6::text[] IS NULL OR d.status = ANY($6))
           AND ($7::text IS NULL OR COALESCE(d.buyer->>'name', c.name, '') ILIKE '%' || $7 || '%' OR LPAD(d.doc_no::text, 6, '0') LIKE '%' || $7 || '%')
           AND ($8::date IS NULL OR d.issue_date >= $8::date) AND ($9::date IS NULL OR d.issue_date <= $9::date)
-          AND ($10::boolean IS NOT TRUE OR (d.kind = 'invoice' AND d.due_date < $11::date))
+          AND ($10::boolean IS NOT TRUE OR (d.kind = 'invoice' AND COALESCE((SELECT MIN((x->>'dueDate')::date) FROM jsonb_array_elements(d.installments) x), d.due_date) < $11::date))
         ORDER BY d.doc_no DESC LIMIT 500`,
       [a.organizationId, q.status || null, q.kind || null, q.docType || null, q.customer || null, view, q.q?.trim() || null, q.from || null, q.to || null, q.view === 'overdue', today]);
-    return rows.map((r) => {
+    const out = rows.map((r) => {
       const outstanding = outstandingOf(r);
+      const open = r.kind === 'invoice' && ['issued', 'partial'].includes(r.status) ? openInstallments(r, today).filter((x) => x.open > 0) : [];
       return {
-        ...r, code: docCode(r.kind, r.docNo), kindLabel: DOC_KINDS[r.kind], typeLabel: DOC_TYPES[r.docType], statusLabel: DOC_STATUS[r.status],
+        ...r, installments: undefined, code: docCode(r.kind, r.docNo), kindLabel: DOC_KINDS[r.kind], typeLabel: DOC_TYPES[r.docType], statusLabel: DOC_STATUS[r.status],
         refCode: r.refNo && r.refKind ? docCode(r.refKind, r.refNo) : null, outstanding,
-        overdue: r.kind === 'invoice' && ['issued', 'partial'].includes(r.status) && !!r.dueDate && r.dueDate < today && outstanding > 0,
+        nextDue: open[0]?.dueDate ?? null, overdueAmount: fromH(open.filter((x) => x.daysOverdue > 0).reduce((t, x) => t + toH(x.open), 0)),
+        overdue: open.some((x) => x.daysOverdue > 0),
       };
     });
+    return q.view === 'overdue' ? out.filter((r) => r.overdue) : out;
   }
 
   async get(a: OrgUser, id: string) {
@@ -516,6 +607,7 @@ export class DocumentsService implements OnModuleInit {
     ]);
     const pendingCollect = fromH(receipts.filter((r) => PENDING_VOUCHER.includes(r.status)).reduce((t, r) => t + toH(r.amount), 0));
     const outstanding = outstandingOf(d);
+    const plan = d.kind === 'invoice' && ISSUED.includes(d.status) ? openInstallments(d, blToday()) : [];
     const accMap = new Map(accounts.map((x) => [x.id, x]));
     const s = await this.core.settings(org);
     const notMine = !s.separateIssuer || a.isSuperadmin || (d.createdById !== a.id && !d.editorIds.includes(a.id));
@@ -536,7 +628,7 @@ export class DocumentsService implements OnModuleInit {
       })
       : [];
     return {
-      ...d, xml: undefined, hasXml: !!d.xml, signedEnvLabel: d.signedEnv ? ZATCA_ENVS[d.signedEnv] : null, buyer, categoryOverrides, code: docCode(d.kind, d.docNo), kindLabel: DOC_KINDS[d.kind], typeLabel: DOC_TYPES[d.docType], statusLabel: DOC_STATUS[d.status],
+      ...d, xml: undefined, clearedXml: undefined, hasXml: !!d.xml, cleared: !!d.clearedXml, zatcaStatusLabel: d.zatcaStatus ? ZATCA_SEND_STATUS[d.zatcaStatus] : null, signedEnvLabel: d.signedEnv ? ZATCA_ENVS[d.signedEnv] : null, buyer, categoryOverrides, code: docCode(d.kind, d.docNo), kindLabel: DOC_KINDS[d.kind], typeLabel: DOC_TYPES[d.docType], statusLabel: DOC_STATUS[d.status],
       lines: d.lines.map((l) => ({ ...l, categoryLabel: VAT_CATEGORIES[l.category], revenueAccount: accMap.get(l.revenueAccountId) ?? null })),
       qrImage: d.qr ? await QRCode.toDataURL(d.qr, { errorCorrectionLevel: 'M', margin: 1, width: 220 }) : null,
       ref: ref ? { id: ref.id, code: docCode(ref.kind, ref.docNo), issueDate: ref.issueDate, total: ref.total, uuid: ref.uuid } : null,
@@ -546,7 +638,8 @@ export class DocumentsService implements OnModuleInit {
       entry: entry ? { id: entry.id, entryNo: entry.entryNo, status: entry.status, voucherNo: `${entry.serial}/${entry.year}` } : null,
       receipts: receipts.map((r) => ({ ...r, statusLabel: ({ draft: 'مسودة', pending: 'قيد الاعتماد', returned: 'معاد للتعديل', approved: 'معتمد', rejected: 'مرفوض', cancelled: 'ملغي' } as Record<string, string>)[r.status] ?? r.status })),
       outstanding, pendingCollect, creditable,
-      overdue: d.kind === 'invoice' && ['issued', 'partial'].includes(d.status) && !!d.dueDate && d.dueDate < blToday() && outstanding > 0,
+      overdue: plan.some((x) => x.open > 0 && x.daysOverdue > 0),
+      schedule: plan, paymentTermLabel: PAYMENT_TERMS[d.paymentTerm],
       buyerProblems: ['draft', 'pending'].includes(d.status) ? this.buyerProblems(d.docType, d.kind === 'invoice' && customer ? buyerOf(customer) : d.buyer) : [],
       terms: s.terms,
       bank: d.kind === 'credit_note' ? null : d.icv ? d.seller?.bank ?? null : await this.core.paymentBank(org, s.paymentCashAccountId),
@@ -581,6 +674,10 @@ export class DocumentsService implements OnModuleInit {
          SELECT to_char(v.voucher_date, 'YYYY-MM-DD'), 'receipt', d.doc_no, d.kind, d.id, 0, v.amount::float, v.serial, COALESCE(v.approved_at, v.updated_at)
            FROM acc_vouchers v JOIN bl_documents d ON d.id::text = v.source_ref AND d.organization_id = v.organization_id
           WHERE v.organization_id = $1 AND v.source_type = 'billing' AND v.status = 'approved' AND d.customer_id = $2
+         UNION ALL
+         SELECT to_char(w.decided_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM-DD'), 'writeoff', d.doc_no, d.kind, d.id, 0, w.amount::float, NULL::int, w.decided_at
+           FROM bl_writeoffs w JOIN bl_documents d ON d.id = w.document_id AND d.organization_id = w.organization_id
+          WHERE w.organization_id = $1 AND w.status = 'approved' AND d.customer_id = $2
        ) x ORDER BY date, at, "docNo"`, [org, customerId, ISSUED]);
     let opening = 0;
     let balance = 0;
@@ -594,8 +691,8 @@ export class DocumentsService implements OnModuleInit {
       if (!lines.length) balance = opening;
       balance = r2(balance + r.debit - r.credit);
       lines.push({
-        date: r.date, kind: r.kind, kindLabel: r.kind === 'receipt' ? 'تحصيل بسند قبض' : DOC_KINDS[r.kind as DocKind],
-        doc: r.kind === 'receipt' ? `سند قبض ${r.serial}` : docCode(r.docKind, r.docNo), docId: r.docId, docCode: docCode(r.docKind, r.docNo), debit: r.debit, credit: r.credit, balance,
+        date: r.date, kind: r.kind, kindLabel: r.kind === 'receipt' ? 'تحصيل بسند قبض' : r.kind === 'writeoff' ? 'إعدام دين معتمد' : DOC_KINDS[r.kind as DocKind],
+        doc: r.kind === 'receipt' ? `سند قبض ${r.serial}` : r.kind === 'writeoff' ? `إعدام دين ${docCode(r.docKind, r.docNo)}` : docCode(r.docKind, r.docNo), docId: r.docId, docCode: docCode(r.docKind, r.docNo), debit: r.debit, credit: r.credit, balance,
       });
     }
     if (!lines.length) balance = opening;

@@ -2,7 +2,9 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { BILLING_MODES, CUSTOMER_KINDS, DOC_KINDS, DOC_STATUS, DOC_TYPES, ID_TYPES, ITEM_KINDS, VAT_CATEGORIES, ZATCA_ENVS } from './entities/billing.entity';
+import {
+  BILLING_MODES, CUSTOMER_KINDS, DOC_KINDS, DOC_STATUS, DOC_TYPES, FOLLOWUP_KINDS, ID_TYPES, ITEM_KINDS, PAYMENT_TERMS, QUOTE_STATUS, VAT_CATEGORIES, ZATCA_ENVS,
+} from './entities/billing.entity';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value));
@@ -18,6 +20,26 @@ export class AddressDto {
   @IsOptional() @IsString() @Matches(/^[A-Z]{2}$/, { message: 'رمز الدولة حرفان مثل SA' }) country?: string | null;
 }
 
+const money = (max = 1_000_000_000) => (t: object, k: string) => {
+  IsNumber({ maxDecimalPlaces: 2 }, { message: 'المبلغ رقم بخانتين عشريتين على الأكثر' })(t, k);
+  Min(0)(t, k);
+  Max(max)(t, k);
+};
+
+export class RemindersDto {
+  @IsBoolean() enabled!: boolean;
+  @IsInt() @Min(0) @Max(30) beforeDays!: number;
+  @IsArray() @ArrayMaxSize(6) @IsInt({ each: true }) @Min(1, { each: true }) @Max(365, { each: true }) afterDays!: number[];
+}
+
+/** شروط الدفع في الفاتورة أو عرض السعر أو ملف العميل */
+export class TermsDto {
+  @IsOptional() @IsIn(Object.keys(PAYMENT_TERMS)) paymentTerm?: keyof typeof PAYMENT_TERMS;
+  @IsOptional() @IsInt() @Min(0) @Max(365) paymentDays?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(60) installmentCount?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(12) installmentMonths?: number;
+}
+
 export class BillingSettingsDto {
   @IsIn(Object.keys(BILLING_MODES).filter((m) => m !== 'integrated'), { message: 'الربط مع منصة «فاتورة» يُفعّل من شاشة الربط بعد اكتماله' }) mode!: 'off' | 'unregistered' | 'registered';
   @IsOptional() @IsString() @MaxLength(250) @trim() sellerName?: string | null;
@@ -27,7 +49,7 @@ export class BillingSettingsDto {
   @IsOptional() @IsString() @MaxLength(40) @digits() idNumber?: string | null;
   @IsOptional() @ValidateNested() @Type(() => AddressDto) address?: AddressDto | null;
   @IsNumber() @Min(0) @Max(100) vatRate!: number;
-  /** تاريخ نفاذ التسجيل في الضريبة كما في الشهادة (يلزم للشركة المسجلة) */
+  /** تاريخ نفاذ التسجيل في الضريبة كما في الشهادة (فارغ: نافذ دائمًا) */
   @IsOptional() @Matches(/^20\d{2}-\d{2}-\d{2}$/, { message: 'تاريخ نفاذ التسجيل بصيغة YYYY-MM-DD' }) @IsISO8601({ strict: true }, { message: 'تاريخ نفاذ التسجيل غير صحيح' }) vatEffectiveFrom?: string | null;
   /** الحساب البنكي المطبوع في الفاتورة للسداد */
   @IsOptional() @IsUUID() paymentCashAccountId?: string | null;
@@ -39,6 +61,9 @@ export class BillingSettingsDto {
   @IsInt() @Min(0) @Max(365) paymentDays!: number;
   @IsOptional() @IsBoolean() separateIssuer?: boolean;
   @IsOptional() @IsString() @MaxLength(2000) @trim() terms?: string | null;
+  @IsOptional() @IsUUID() badDebtAccountId?: string | null;
+  @IsOptional() @IsIn(Object.keys(PAYMENT_TERMS)) paymentTerm?: keyof typeof PAYMENT_TERMS;
+  @IsOptional() @ValidateNested() @Type(() => RemindersDto) reminders?: RemindersDto;
 }
 
 export class CustomerDto {
@@ -53,6 +78,10 @@ export class CustomerDto {
   @IsOptional() @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' }) @MaxLength(200) email?: string | null;
   @IsOptional() @IsBoolean() isActive?: boolean;
   @IsOptional() @IsString() @MaxLength(1000) @trim() notes?: string | null;
+  @IsOptional() @IsIn(Object.keys(PAYMENT_TERMS)) paymentTerm?: keyof typeof PAYMENT_TERMS | null;
+  @IsOptional() @IsInt() @Min(0) @Max(365) paymentDays?: number | null;
+  @IsOptional() @money() creditLimit?: number | null;
+  @IsOptional() @IsUUID() salespersonId?: string | null;
 }
 
 export class ItemDto {
@@ -83,7 +112,7 @@ export class DocLineDto {
 }
 
 /** فاتورة أو إشعار دائن أو مدين */
-export class DocDto {
+export class DocDto extends TermsDto {
   @IsIn(Object.keys(DOC_KINDS)) kind!: keyof typeof DOC_KINDS;
   /** نوع الفاتورة (يُحدد آليًا من وضع الشركة ونوع العميل إن لم يُرسل) */
   @IsOptional() @IsIn(Object.keys(DOC_TYPES)) docType?: keyof typeof DOC_TYPES;
@@ -95,8 +124,84 @@ export class DocDto {
   @IsOptional() @Matches(DATE, { message: 'تاريخ التوريد غير صحيح' }) @IsISO8601({ strict: true }, { message: 'تاريخ التوريد غير صحيح' }) supplyDate?: string | null;
   @IsOptional() @Matches(DATE, { message: 'تاريخ الاستحقاق غير صحيح' }) dueDate?: string | null;
   @IsOptional() @IsUUID() analyticId?: string | null;
+  @IsOptional() @IsUUID() salespersonId?: string | null;
   @IsArray() @ArrayMinSize(1, { message: 'أضف سطرًا واحدًا على الأقل' }) @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => DocLineDto) lines!: DocLineDto[];
   @IsOptional() @IsString() @MaxLength(2000) @trim() notes?: string | null;
+}
+
+/** عرض سعر: سطور مثل الفاتورة، وصلاحية بالأيام */
+export class QuotationDto extends TermsDto {
+  @IsOptional() @IsUUID() customerId?: string | null;
+  @IsOptional() @IsString() @MaxLength(250) @trim() buyerName?: string | null;
+  @IsOptional() @IsIn(['standard', 'simplified', 'nontax']) docType?: 'standard' | 'simplified' | 'nontax';
+  @IsOptional() @Matches(DATE, { message: 'تاريخ انتهاء العرض غير صحيح' }) validUntil?: string | null;
+  @IsOptional() @IsUUID() salespersonId?: string | null;
+  @IsArray() @ArrayMinSize(1, { message: 'أضف سطرًا واحدًا على الأقل' }) @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => DocLineDto) lines!: DocLineDto[];
+  @IsOptional() @IsString() @MaxLength(2000) @trim() notes?: string | null;
+}
+
+export class QuoteStatusDto {
+  @IsIn(['sent', 'accepted', 'rejected', 'cancelled']) status!: 'sent' | 'accepted' | 'rejected' | 'cancelled';
+  @IsOptional() @IsString() @MaxLength(500) @trim() note?: string | null;
+}
+
+export class QuoteListQueryDto {
+  @IsOptional() @IsIn(Object.keys(QUOTE_STATUS)) status?: string;
+  @IsOptional() @IsUUID() customer?: string;
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
+}
+
+export class FollowupDto {
+  @IsUUID() customerId!: string;
+  @IsOptional() @IsUUID() documentId?: string | null;
+  @IsIn(Object.keys(FOLLOWUP_KINDS).filter((k) => k !== 'reminder')) kind!: string;
+  @IsString() @MinLength(2, { message: 'اكتب ما تم في المتابعة' }) @MaxLength(1000) @trim() note!: string;
+  @IsOptional() @Matches(DATE, { message: 'تاريخ الوعد غير صحيح' }) promiseDate?: string | null;
+  @IsOptional() @money() promiseAmount?: number | null;
+  @IsOptional() @Matches(DATE, { message: 'تاريخ المتابعة التالية غير صحيح' }) nextDate?: string | null;
+}
+
+/** تحصيل دفعة واحدة من العميل وتوزيعها على فواتيره (بالأقدم استحقاقًا إن لم يُحدد التوزيع) */
+export class AllocationDto {
+  @IsUUID() documentId!: string;
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(1_000_000_000) amount!: number;
+}
+
+export class CustomerReceiptDto {
+  @IsUUID() customerId!: string;
+  @Matches(DATE, { message: 'تاريخ السند غير صحيح' }) date!: string;
+  @IsIn(['cash', 'transfer', 'card']) method!: 'cash' | 'transfer' | 'card';
+  @IsUUID() cashAccountId!: string;
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'المبلغ رقم بخانتين عشريتين على الأكثر' }) @Min(0.01) @Max(1_000_000_000) amount!: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => AllocationDto) allocations?: AllocationDto[];
+  @IsOptional() @IsString() @MaxLength(500) @trim() note?: string | null;
+}
+
+export class WriteoffDto {
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'المبلغ رقم بخانتين عشريتين على الأكثر' }) @Min(0.01) @Max(1_000_000_000) amount!: number;
+  @IsString() @MinLength(5, { message: 'اكتب سبب إعدام الدين' }) @MaxLength(1000) @trim() reason!: string;
+}
+
+export class DecisionDto {
+  @IsBoolean() approve!: boolean;
+  @IsOptional() @IsString() @MaxLength(1000) @trim() note?: string | null;
+}
+
+export class TargetRowDto {
+  @IsOptional() @IsUUID() userId?: string | null;
+  @IsInt() @Min(1) @Max(12) month!: number;
+  @money() sales!: number;
+  @money() collection!: number;
+}
+
+export class TargetsDto {
+  @IsInt() @Min(2000) @Max(2100) year!: number;
+  @IsArray() @ArrayMaxSize(1200) @ValidateNested({ each: true }) @Type(() => TargetRowDto) rows!: TargetRowDto[];
+}
+
+export class YearQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(2000) @Max(2100) year?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(12) month?: number;
 }
 
 export class IssueDto {
@@ -149,4 +254,17 @@ export class ZatcaEnvDto {
 
 export class ZatcaOnboardDto {
   @IsOptional() @IsString() @Matches(/^\d{6}$/, { message: 'رمز التحقق (OTP) 6 أرقام' }) otp?: string;
+}
+
+export class ZatcaSendingDto extends ReasonDto {
+  @IsBoolean() on!: boolean;
+}
+
+export class AgingQueryDto {
+  @IsOptional() @Matches(DATE) asOf?: string;
+  @IsOptional() @IsUUID() salesperson?: string;
+}
+
+export class WriteoffListQueryDto {
+  @IsOptional() @IsIn(['pending', 'approved', 'rejected']) status?: string;
 }

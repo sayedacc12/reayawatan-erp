@@ -7,6 +7,7 @@ import { BillingCore, customerCode, diffNote, logEntry } from './billing-core.se
 import { BlCustomer, BlItem, CUSTOMER_KINDS, ID_TYPES, ITEM_KINDS, NationalAddress, VAT_CATEGORIES, VAT_REASONS } from './entities/billing.entity';
 
 const CUSTOMER_LABELS: Record<string, string> = {
+  paymentTerm: 'شرط الدفع', paymentDays: 'أيام السداد', creditLimit: 'حد الائتمان', salespersonId: 'موظف المبيعات',
   kind: 'النوع', name: 'الاسم', nameEn: 'الاسم بالإنجليزية', vatNumber: 'الرقم الضريبي', idType: 'نوع المعرّف', idNumber: 'رقم المعرّف', address: 'العنوان الوطني',
   phone: 'الجوال', email: 'البريد', notes: 'الملاحظات', isActive: 'نشط',
 };
@@ -41,7 +42,8 @@ export class CatalogService {
               c.address, c.partner_id AS "partnerId",
               COALESCE((SELECT SUM(CASE WHEN d.kind = 'credit_note' THEN -d.total ELSE d.total END) FROM bl_documents d
                          WHERE d.organization_id = $1 AND d.customer_id = c.id AND d.status IN ('issued', 'partial', 'paid')), 0)::float
-              - COALESCE((SELECT SUM(d.paid_amount) FROM bl_documents d WHERE d.organization_id = $1 AND d.customer_id = c.id AND d.kind = 'invoice'), 0)::float AS balance,
+              - COALESCE((SELECT SUM(d.paid_amount + d.written_off_amount) FROM bl_documents d WHERE d.organization_id = $1 AND d.customer_id = c.id AND d.kind = 'invoice'), 0)::float AS balance,
+              c.credit_limit::float AS "creditLimit", (SELECT full_name FROM users u WHERE u.organization_id = $1 AND u.id = c.salesperson_id) AS "salespersonName",
               (SELECT COUNT(*)::int FROM bl_documents d WHERE d.organization_id = $1 AND d.customer_id = c.id AND d.status <> 'cancelled') AS docs
          FROM bl_customers c
         WHERE c.organization_id = $1 AND ($2::text IS NULL OR c.kind = $2) AND ($3::text IS NULL OR c.is_active = ($3 = 'active'))
@@ -58,7 +60,9 @@ export class CatalogService {
   }
 
   async getCustomer(org: string, id: string) {
-    return this.view(await this.customer(org, id));
+    const c = await this.customer(org, id);
+    const [u] = c.salespersonId ? await this.db.query('SELECT full_name FROM users WHERE organization_id = $1 AND id = $2', [org, c.salespersonId]) : [];
+    return this.view(c, { salespersonName: u?.full_name ?? null });
   }
 
   private async checkCustomer(org: string, dto: CustomerDto, exceptId: string | null) {
@@ -75,6 +79,7 @@ export class CatalogService {
   async createCustomer(a: OrgUser, dto: CustomerDto) {
     const org = a.organizationId;
     await this.checkCustomer(org, dto, null);
+    await this.core.salesperson(org, dto.salespersonId);
     const id = await this.db.transaction(async (em) => {
       await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`bl_customers:${org}`]);
       const [{ n }] = await em.query('SELECT COALESCE(MAX(customer_no), 0)::int + 1 AS n FROM bl_customers WHERE organization_id = $1', [org]);
@@ -90,6 +95,7 @@ export class CatalogService {
     return {
       kind: dto.kind, name: dto.name, nameEn: dto.nameEn ?? null, vatNumber: dto.vatNumber ?? null, idType: dto.idType ?? null, idNumber: dto.idNumber ?? null,
       address: cleanAddress(dto.address), phone: dto.phone ?? null, email: dto.email ?? null, notes: dto.notes ?? null,
+      paymentTerm: dto.paymentTerm ?? null, paymentDays: dto.paymentDays ?? null, creditLimit: dto.creditLimit ?? null, salespersonId: dto.salespersonId ?? null,
     };
   }
 
@@ -97,6 +103,7 @@ export class CatalogService {
     const org = a.organizationId;
     const c = await this.customer(org, id);
     await this.checkCustomer(org, dto, id);
+    await this.core.salesperson(org, dto.salespersonId);
     const before = { ...c };
     Object.assign(c, this.fields(dto), { isActive: dto.isActive ?? c.isActive });
     c.log = [...c.log, logEntry('تعديل بيانات العميل', a.fullName, diffNote(before, c as never, CUSTOMER_LABELS))];

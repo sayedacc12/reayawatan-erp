@@ -3,8 +3,12 @@ import { DataSource } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { PendingTask } from '../../core/tasks/tasks.registry';
 import { TasksRegistry } from '../../core/tasks/tasks.registry';
-import { HrRequest } from './entities/hr.entity';
+import { In } from 'typeorm';
+import { OpenRequest, OwnedKpi } from '../../core/tasks/tasks.registry';
+import { HrEmployee, HrJob, HrRequest } from './entities/hr.entity';
+import { REQUEST_STATUS_AR } from './self-service';
 import { HR_PERMISSIONS as P } from './hr.manifest';
+import { DocumentsService } from './documents.service';
 import { RequestsService } from './requests.service';
 import { SeparationService } from './separation.service';
 
@@ -16,10 +20,44 @@ const old = (d: Date | string, days: number) => Date.now() - new Date(d).getTime
 export class HrTasks implements OnModuleInit {
   constructor(
     private readonly registry: TasksRegistry, private readonly db: DataSource, private readonly requests: RequestsService, private readonly separations: SeparationService,
+    private readonly docs: DocumentsService,
   ) {}
 
   onModuleInit() {
-    this.registry.register({ module: 'hr', name: 'الموارد البشرية', color: '#ec4899', collect: (u) => this.collect(u) });
+    // تفاصيل طلبات الموظفين (مبالغ السلف، تواريخ الاستقالة ...) لا يراها في ملف مستخدم آخر إلا من يعرض طلبات الموظفين
+    this.registry.register({ module: 'hr', name: 'الموارد البشرية', color: '#ec4899', viewAny: [P.requests], collect: (u) => this.collect(u) });
+    this.registry.registerWorkload({ module: 'hr', name: 'الموارد البشرية', color: '#ec4899', kpis: (u) => this.jobKpis(u), requests: (u) => this.openRequests(u) });
+  }
+
+  private employeeOf(u: OrgUser) {
+    return this.db.getRepository(HrEmployee).findOne({ where: { organizationId: u.organizationId, userId: u.id } });
+  }
+
+  /** مؤشرات الأداء في الوصف الوظيفي لوظيفة الموظف المربوط بالحساب */
+  async jobKpis(u: OrgUser): Promise<OwnedKpi[]> {
+    const emp = await this.employeeOf(u);
+    if (!emp || emp.status === 'terminated') return [];
+    const job = await this.db.getRepository(HrJob).findOne({ where: { id: emp.jobId, organizationId: u.organizationId } });
+    return (job?.kpis ?? []).map((k, i) => ({
+      id: `${job!.id}:${i}`, title: k.title, group: `مؤشرات وظيفة ${job!.title}`,
+      target: k.unit ? `${k.target} ${k.unit}` : k.target, actual: null, status: null, statusLabel: 'يُقاس في تقييم الأداء', link: '/me',
+    }));
+  }
+
+  /** طلبات الخدمة الذاتية المفتوحة (قيد الاعتماد أو معادة للتعديل): إجازة، سلفة، خطاب ... */
+  async openRequests(u: OrgUser): Promise<OpenRequest[]> {
+    const emp = await this.employeeOf(u);
+    if (!emp) return [];
+    const rows = await this.db.getRepository(HrRequest).find({
+      where: { organizationId: u.organizationId, employeeId: emp.id, status: In(['pending', 'returned']) }, order: { createdAt: 'DESC' }, take: 100,
+    });
+    return rows.map((r) => {
+      const step = r.stepIndex !== null ? r.steps[r.stepIndex] : null;
+      return {
+        id: r.id, title: `${r.typeName} رقم ${r.requestNo}`, subtitle: [r.summary, step && r.status === 'pending' ? `عند: ${step.name}` : null].filter(Boolean).join(' · '),
+        status: REQUEST_STATUS_AR[r.status], link: `/me/requests/${r.id}`, at: r.createdAt, group: 'طلبات الخدمة الذاتية', returned: r.status === 'returned', viewAny: [P.requests],
+      };
+    });
   }
 
   private can(u: OrgUser, p: string) {
@@ -113,6 +151,15 @@ export class HrTasks implements OnModuleInit {
     }
     // إخلاء الطرف ونهاية الخدمة: بنود تنتظر مسؤولها، وبيانات مستحقات للإعداد أو الاعتماد أو الصرف
     out.push(...(await this.separations.pendingFor(u)));
+    // مستندات أرشيف الموظفين المنتهية أو القريبة من الانتهاء
+    if (this.can(u, P.employees)) {
+      for (const x of await this.docs.expiring(org)) {
+        out.push({
+          id: `doc:${x.id}`, group: 'مستندات الموظفين', link: `/hr/employees/${x.employeeId}?tab=archive`, at: x.expiryDate, urgent: x.expired,
+          title: `${x.expired ? 'انتهى' : 'ينتهي قريبًا'}: ${x.typeName} للموظف ${x.employeeName}`, subtitle: `${x.title ? `${x.title} · ` : ''}تاريخ الانتهاء ${x.expiryDate}`,
+        });
+      }
+    }
     return out;
   }
 }

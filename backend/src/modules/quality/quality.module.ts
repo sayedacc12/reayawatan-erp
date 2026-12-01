@@ -1,3 +1,4 @@
+import { QualityWorkload } from './quality.workload';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentsService } from './documents.service';
@@ -18,7 +19,7 @@ import { QualityReports } from './quality.reports';
 @Module({
   imports: [TypeOrmModule.forFeature(QUALITY_ENTITIES)],
   controllers: [QualityController, PublicSurveyController],
-  providers: [QualityReports, QmsCore, DocumentsService, ImprovementService, FeedbackService, ReportsService, ReviewsService],
+  providers: [QualityReports, QmsCore, DocumentsService, ImprovementService, FeedbackService, ReportsService, ReviewsService, QualityWorkload],
   exports: [QmsCore, DocumentsService, ImprovementService, FeedbackService, ReportsService, ReviewsService],
 })
 export class QualityModule {}

@@ -172,6 +172,8 @@ describe('Payroll', () => {
       name: 'جمعية البر', slug: 'albir', adminFullName: 'مدير النظام', adminEmail: 'albir@test.org', adminPassword: 'Admin12345',
     }).expect(201);
     admin = await login('albir@test.org', 'Admin12345', 'albir');
+    // مرحلة «إتمام الصرف» تُختبر في accounting.e2e-spec؛ هنا يُرحَّل سند الصرف عند اعتماده النهائي كما في هذا السيناريو
+    await http.patch('/api/accounting/settings').set(as(admin)).send({ paymentCompletion: false }).expect(200);
     const role = await http.post('/api/roles').set(as(admin)).send({
       name: 'محاسب الرواتب', permissions: ['hr.dashboard.read', 'hr.salaries.read', 'hr.payroll.manage', 'hr.attendance.manage'],
     }).expect(201);
@@ -233,12 +235,24 @@ describe('Payroll', () => {
     await http.put(`${H}/expense-profiles/${list[0].id}`).set(as(admin)).send({
       name: 'المصروفات الإدارية', accounts: accounts({ basic: '4110100101', housing: '4110100201', transport: '4110100301', phone: '4110100401', gosi: '4110100801' }),
     }).expect(200);
-    const program = { name: 'البرامج والأنشطة', accounts: accounts({ basic: '4410100101', housing: '4410100101', transport: '4410100101', gosi: '4410100101' }) };
+    // الحساب التحليلي لنوع المصروف: رواتب الفئة تُحمَّل على CC04 أيًا كانت وحدة الموظف
+    const program = { name: 'البرامج والأنشطة', analyticAccountId: acc.CC04, accounts: accounts({ basic: '4410100101', housing: '4410100101', transport: '4410100101', gosi: '4410100101' }) };
     await http.post(`${H}/expense-profiles`).set(as(clerk)).send(program).expect(403);
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, accounts: accounts({ basic: '2140100101' }) }).expect(400);
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, accounts: [{ code: 'nothing', accountId: acc['4410100101'] }] }).expect(400);
+    // الحساب التحليلي يُقرأ من النظام المالي للشركة نفسها: الحساب الرئيسي أو غير الموجود يُرفض
+    await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, analyticAccountId: acc.CC }).expect(400);
+    await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, analyticAccountId: '6f1c2b8e-4d3a-4b7f-9a21-0c5e7d9f1a23' }).expect(400);
     const after = (await http.post(`${H}/expense-profiles`).set(as(admin)).send(program).expect(201)).body as { id: string; name: string }[];
     ids.programProfile = after.find((p) => p.name === program.name)!.id;
+    expect((after as unknown as { name: string; analyticAccountId: string | null }[]).find((p) => p.name === program.name)!.analyticAccountId).toBe(acc.CC04);
+    // كل تعديل على الفئة يُسجَّل بمن عدّل والقيم قبل التعديل وبعده
+    const [h] = await app.get(DataSource).query('SELECT history FROM hr_expense_profiles WHERE id = $1', [list[0].id]);
+    expect(h.history).toHaveLength(1);
+    expect(h.history[0]).toMatchObject({ action: 'update', actorName: 'مدير النظام', before: { accounts: {}, analyticAccountId: null }, after: { analyticAccountId: null } });
+    expect(h.history[0].after.accounts.basic).toBe(acc['4110100101']);
+    const [c] = await app.get(DataSource).query('SELECT history FROM hr_expense_profiles WHERE id = $1', [ids.programProfile]);
+    expect(c.history[0]).toMatchObject({ action: 'create', before: null, after: { analyticAccountId: acc.CC04 } });
     await http.post(`${H}/expense-profiles`).set(as(admin)).send(program).expect(409);
     await http.delete(`${H}/expense-profiles/${list[0].id}`).set(as(admin)).expect(400);
   });
@@ -385,10 +399,10 @@ describe('Payroll', () => {
     // علي (وظيفة إدارية بالفئة الافتراضية) في الشؤون المالية بلا حساب تحليلي فيأخذ حساب الإدارة العامة (CC01)
     const basic = lines.filter((l) => l.accountCode === '4110100101');
     expect(basic.map((l) => l.analytic[0].code)).toEqual(['CC01']);
-    // سارة على وظيفة من فئة البرامج والأنشطة: كل مصروفها على حساب الفئة ومحمّل على تحليلي إدارة البرامج (CC02)
+    // سارة في إدارة البرامج (CC02) على وظيفة من فئة البرامج والأنشطة: مصروفها على حساب الفئة وعلى تحليلي الفئة (CC04) لا الوحدة
     const program = lines.filter((l) => l.accountCode === '4410100101');
     expect(program.length).toBeGreaterThan(0);
-    expect(program.every((l) => l.analytic[0].code === 'CC02')).toBe(true);
+    expect(program.every((l) => l.analytic[0].code === 'CC04')).toBe(true);
     expect(lines.find((l) => l.accountCode === '2140100108')!.credit).toBe(run.totals.gosiEmployee + run.totals.gosiEmployer);
     expect(lines.find((l) => l.accountCode === '1140400101')!.credit).toBe(300);
     expect(run.bankSheets.map((b: { cashAccountName: string }) => b.cashAccountName).sort()).toEqual(['الراجحي - الرواتب', 'الرياض - البدلات']);

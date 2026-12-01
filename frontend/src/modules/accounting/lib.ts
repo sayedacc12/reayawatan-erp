@@ -11,7 +11,7 @@ export const P = {
   assetsRead: 'accounting.assets.read', assetsManage: 'accounting.assets.manage', assetsOperate: 'accounting.assets.operate',
   assetsDepreciate: 'accounting.assets.depreciate', assetsReverse: 'accounting.assets.reverse', assetsCustody: 'accounting.assets.custody',
   assetsMaintain: 'accounting.assets.maintain', assetsBudget: 'accounting.assets.budget', payables: 'accounting.payables.manage',
-  statements: 'accounting.statements.prepare',
+  statements: 'accounting.statements.prepare', bankRecPrepare: 'accounting.bankrec.prepare', bankRecApprove: 'accounting.bankrec.approve',
 } as const;
 
 export interface Account {
@@ -56,6 +56,7 @@ export const ENTRY_STATUS: Record<string, { label: string; color: string }> = {
 };
 export const VOUCHER_STATUS: Record<string, { label: string; color: string }> = {
   draft: { label: 'مسودة', color: '#64748b' }, pending: { label: 'قيد الاعتماد', color: '#6366f1' }, returned: { label: 'معاد للتعديل', color: '#f59e0b' },
+  completing: { label: 'بانتظار إتمام الصرف', color: '#0ea5e9' },
   approved: { label: 'معتمد ومرحّل', color: '#10b981' }, rejected: { label: 'مرفوض', color: '#ef4444' }, cancelled: { label: 'ملغي', color: '#b91c1c' },
 };
 export const METHODS = [

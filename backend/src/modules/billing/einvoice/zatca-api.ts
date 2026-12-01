@@ -20,6 +20,9 @@ export interface ValidationResults {
 }
 export interface CheckResponse { validationResults?: ValidationResults; reportingStatus?: string; clearanceStatus?: string }
 
+export interface SubmitBody extends CheckResponse { clearedInvoice?: string }
+export interface SubmitResult { status: number; body: SubmitBody | null }
+
 export class ZatcaApiError extends Error {
   constructor(readonly status: number, readonly detail: string) {
     super(detail);
@@ -65,6 +68,34 @@ export class ZatcaApi {
   /** إرسال مستند تجريبي لفحص الامتثال */
   complianceCheck(env: ZatcaEnv, token: string, secret: string, doc: { invoiceHash: string; uuid: string; invoice: string }) {
     return this.call<CheckResponse>(env, '/compliance/invoices', doc, this.basic(token, secret));
+  }
+
+  /**
+   * إرسال مستند موقّع للتخليص (الضريبية: Clearance-Status 1) أو الإبلاغ (المبسطة: 0).
+   * لا يرمي خطأ لرد المنصة: يعيد رمز الحالة والرد ليقرر المرسل (0 = تعذر الاتصال).
+   */
+  async submit(env: ZatcaEnv, mode: 'clearance' | 'reporting', token: string, secret: string, doc: { invoiceHash: string; uuid: string; invoice: string }): Promise<SubmitResult> {
+    let res: Response;
+    try {
+      res = await fetch(`${ZATCA_BASE[env]}/invoices/${mode}/single`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Version': 'V2', 'Accept-Language': 'ar',
+          'Clearance-Status': mode === 'clearance' ? '1' : '0', ...this.basic(token, secret),
+        },
+        body: JSON.stringify(doc),
+        signal: AbortSignal.timeout(30_000),
+        redirect: 'manual',
+      });
+    } catch {
+      return { status: 0, body: null };
+    }
+    const text = await res.text();
+    try {
+      return { status: res.status, body: text ? JSON.parse(text) : null };
+    } catch {
+      return { status: res.status, body: null };
+    }
   }
 
   /** طلب شهادة الإنتاج بعد نجاح فحوص الامتثال */

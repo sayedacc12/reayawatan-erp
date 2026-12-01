@@ -10,6 +10,7 @@ import PartyForm from '../components/PartyForm.vue';
 import { CHANNEL_ICON, LEAD_COLOR, ROLE_COLOR, fmtDate, fmtDateTime, lookups, sar } from '../lib';
 import '../../../shared/module.css';
 import '../crm.css';
+import SendMessageButton from '../../../components/SendMessageButton.vue';
 
 /** ملف الجهة (360°): أدوارها وسجلاتها في الأنظمة الأخرى، وأشخاص الاتصال، والموافقات، والأنشطة، والسجل */
 const props = defineProps<{ id: string }>();
@@ -154,6 +155,7 @@ const statValue = (s: any) => (s.money ? sar(s.value) : s.date ? fmtDate(s.value
           <option value="">بلا مسؤول</option><option v-for="u in lk.users" :key="u.id" :value="u.id">المسؤول: {{ u.fullName }}</option>
         </select>
         <span v-else class="pm-muted">المسؤول: {{ p.ownerName ?? '—' }}</span>
+        <SendMessageButton v-if="!p.doNotContact" :phone="p.phone" :name="p.name" />
         <button v-if="p.can.manage" class="btn" @click="editing = true">تعديل</button>
         <button v-if="p.can.manage" class="btn btn-primary" @click="addingAct = true">+ نشاط</button>
       </div>

@@ -59,6 +59,8 @@ describe('Procurement stage 4: supplier invoices, three-way match, payables and 
       name: 'جمعية الفواتير', slug: 'fawater', adminFullName: 'مدير النظام', adminEmail: 'admin@fawater.org', adminPassword: 'Admin12345',
     }).expect(201)).body.id;
     tok.admin = await login('admin@fawater.org', 'Admin12345', 'fawater');
+    // مرحلة «إتمام الصرف» تُختبر في accounting.e2e-spec؛ هنا يُرحَّل سند الصرف عند اعتماده النهائي كما في هذا السيناريو
+    await http.patch('/api/accounting/settings').set(as(tok.admin)).send({ paymentCompletion: false }).expect(200);
     await http.post('/api/platform/organizations').set(as(platform)).send({
       name: 'جمعية أخرى', slug: 'other', adminFullName: 'مدير آخر', adminEmail: 'admin@other.org', adminPassword: 'Admin12345',
     }).expect(201);

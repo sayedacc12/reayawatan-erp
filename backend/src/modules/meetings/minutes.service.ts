@@ -1,19 +1,18 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes, randomInt } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { FileStore } from '../../core/files/file-store.service';
 import { TasksService } from '../comms/tasks.service';
 import { MtgAgendaItem, MtgAttendee, MtgBody, MtgMeeting, MtgRecommendation } from './entities/meetings.entity';
 import { NoteDto, PublicSignDto, SignDto } from './meetings.dto';
-import { ATT_AR, KIND_AR, MODE_AR, MeetingsCore, ROLE_AR, SIGN_AR, TYPE_AR, addDays, today } from './meetings-core.service';
+import { ATT_AR, KIND_AR, MODE_AR, MeetingsCore, ROLE_AR, SIGN_AR, TYPE_AR, addDays, sha, signCredentials, today } from './meetings-core.service';
 import { MeetingsService } from './meetings.service';
+import { MeetingsNotifier } from './meetings.notify';
 
 const bad = (m: string): never => {
   throw new BadRequestException(m);
 };
-const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const PRESENT = ['present', 'remote'];
 const MAX_FAILURES = 5;
 const LOCK_MINUTES = 15;
@@ -38,6 +37,7 @@ export class MinutesService {
     private readonly meetings: MeetingsService,
     private readonly files: FileStore,
     private readonly tasks: TasksService,
+    private readonly notifier: MeetingsNotifier,
   ) {}
 
   private hist(by: string, action: string, note: string | null = null) {
@@ -51,7 +51,10 @@ export class MinutesService {
     const items = await em.getRepository(MtgAgendaItem).find({ where: { meetingId: m.id }, order: { seq: 'ASC' } });
     const recs = await em.getRepository(MtgRecommendation).find({ where: { meetingId: m.id }, order: { seq: 'ASC' } });
     const voting = attendees.filter((a) => !a.isGuest && a.voting);
+    const followUp = await this.meetings.followUp(em, m);
     return {
+      // متابعة توصيات الاجتماعات السابقة (تُضاف فقط إن وُجدت، فلا يتغير شكل المحاضر التي بلا متابعة)
+      ...(followUp.length ? { followUp: followUp.map((f) => ({ seq: f.seq, kind: f.kind, text: f.text, owner: f.owner, refNo: f.refNo, date: f.date, status: f.statusLabel, progress: f.progress, dueDate: f.dueDate, overdue: f.overdue, taskRef: f.taskRef })) } : {}),
       organization: org?.name ?? '', body: body.name, kind: KIND_AR[m.kind], refNo: m.refNo, title: m.title, type: TYPE_AR[m.meetingType], mode: MODE_AR[m.mode],
       location: m.location, date: m.meetingDate, startTime: m.startTime, endTime: m.endTime, version: m.minutesVersion,
       quorum: { required: body.quorumPercent, voting: voting.length, present: voting.filter((a) => a.attendance && PRESENT.includes(a.attendance)).length, met: m.quorumMet },
@@ -79,8 +82,8 @@ export class MinutesService {
   }
 
   /** إصدار المحضر للتوقيع: يُجمد النص وبصمته، ويُطلب التوقيع من الحاضرين */
-  issue(actor: OrgUser, id: string) {
-    return this.mutate(actor, id, async (em, { m, body, attendees }) => {
+  async issue(actor: OrgUser, id: string) {
+    await this.mutate(actor, id, async (em, { m, body, attendees }) => {
       if (m.status !== 'held') throw new ConflictException('يصدر المحضر بعد إنهاء الاجتماع');
       const items = await em.getRepository(MtgAgendaItem).find({ where: { meetingId: m.id } });
       const pending = items.filter((i) => i.status === 'pending');
@@ -105,6 +108,9 @@ export class MinutesService {
       }
       m.history.push(this.hist(actor.fullName, 'issue', `الإصدار ${m.minutesVersion}`));
     });
+    // طلب التوقيع من الحاضرين بالبريد (ورابط ورمز لمن هو خارج النظام) بعد حفظ الإصدار
+    await this.notifier.signRequests(actor.organizationId, id);
+    return this.meetings.get(actor, id);
   }
 
   /** سحب المحضر للتعديل: تبطل كل التوقيعات، ويصدر بإصدار جديد بعد التعديل */
@@ -211,11 +217,11 @@ export class MinutesService {
       const a = attendees.find((x) => x.id === attendeeId) ?? this.core.notFound('الحاضر');
       if (a.userId) bad('هذا الحاضر يوقع من حسابه في النظام بكلمة المرور');
       if (a.signStatus !== 'pending') bad('هذا الحاضر ليس بانتظار التوقيع');
-      token = randomBytes(24).toString('base64url');
-      code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const c = signCredentials(a.id, m.signDeadline);
+      token = c.token;
+      code = c.code;
       name = a.name;
-      const exp = new Date(`${m.signDeadline ?? addDays(today(), 7)}T23:59:59+03:00`);
-      await em.getRepository(MtgAttendee).update({ id: a.id }, { signTokenHash: sha(token), signCodeHash: sha(`${a.id}:${code}`), signLinkExpires: exp, signFailures: 0, signLockedUntil: null });
+      await em.getRepository(MtgAttendee).update({ id: a.id }, c.fields);
       m.history.push(this.hist(actor.fullName, 'link', a.name));
     });
     return { name, url: `${origin}/minutes/sign/${token}`, code, note: 'أرسل الرابط والرمز للحاضر كلًا في رسالة منفصلة. الرمز لا يظهر مرة أخرى، ويمكن إصدار رمز جديد يلغي السابق.' };

@@ -9,7 +9,7 @@ import { P, VOUCHER_STATUS, sar } from '../lib';
 import '../../../shared/module.css';
 import '../acc.css';
 
-interface Row { id: string; serial: number; voucherDate: string; partyName: string; amount: number; purpose: string; methodLabel: string; cashAccountName: string; counterAccount: string; status: string; stageName: string | null; requestKind: string | null; awaitingMe: boolean; createdByName: string }
+interface Row { id: string; serial: number; voucherDate: string; partyName: string; amount: number; purpose: string; methodLabel: string; cashAccountName: string; counterAccount: string; status: string; stageName: string | null; requestKind: string | null; amended?: boolean; amendedFrom?: boolean; noCompletionDoc?: boolean; awaitingMe: boolean; createdByName: string }
 interface List { items: Row[]; counts: Record<string, { count: number; total: number }>; stagesCount: number }
 const props = defineProps<{ kind: 'receipt' | 'payment' }>();
 const session = useSession();
@@ -33,6 +33,8 @@ watch(() => props.kind, () => { Object.assign(f, { status: '', q: '', from: '', 
 watch(f, () => { clearTimeout(timer); timer = setTimeout(load, 250); });
 const c = (s: string) => data.value?.counts[s] ?? { count: 0, total: 0 };
 const pendingCount = computed(() => c('draft').count + c('pending').count + c('returned').count);
+/** سندات صرف معتمدة تنتظر إرفاق مستند الصرف من البنك قبل ترحيل قيدها */
+const completing = computed(() => c('completing'));
 const canCreate = computed(() => session.can(isR.value ? P.receipts : P.payments));
 function saved(r: { id: string }) {
   showForm.value = false;
@@ -48,13 +50,17 @@ function saved(r: { id: string }) {
         <h1>{{ isR ? 'سندات القبض' : 'سندات الصرف' }}</h1>
         <p class="pm-sub">{{ isR
           ? 'كل سند يمر بمراحل الاعتماد المحددة في الإعدادات، وعند الاعتماد النهائي يصبح قيدًا مرحّلًا برقم السند. الإلغاء أو الإعادة للمسودة باعتماد ثنائي.'
-          : 'سندات الصرف تمر بمراحل اعتمادها المستقلة، ويمكن تحميلها على حساب تحليلي. لا يعيدها للمسودة أو يلغيها إلا المعتمد النهائي.' }}</p>
+          : 'سندات الصرف تمر بمراحل اعتمادها المستقلة، ثم مرحلة «إتمام الصرف»: لا يُرحَّل القيد إلا بعد إرفاق مستند يؤكد الصرف من البنك. لا يعيدها للمسودة أو يلغيها إلا المعتمد النهائي.' }}</p>
       </div>
       <div class="pm-actions"><button v-if="canCreate" class="btn ac-glow" @click="showForm = true">{{ isR ? 'سند قبض جديد' : 'سند صرف جديد' }}</button></div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
 
     <template v-if="data">
+      <button v-if="!isR && completing.count" type="button" class="ac-warn pulse done-alert" @click="f.status = 'completing'; f.mine = ''">
+        <b>{{ completing.count }} سند صرف بانتظار إتمام الصرف</b>
+        <span>اعتُمدت نهائيًا ولن تُرحَّل قيودها حتى يُرفق مستند يؤكد الصرف من البنك ({{ sar(completing.total) }}). اضغط لعرضها.</span>
+      </button>
       <div class="pm-kpis">
         <div class="pm-kpi" style="--a: #10b981; --i: 0"><span>معتمد ومرحّل</span><strong><CountUp :value="c('approved').total" :decimals="2" /></strong><small>{{ c('approved').count }} سند · ريال</small></div>
         <div class="pm-kpi" style="--a: #6366f1; --i: 1"><span>قيد الاعتماد</span><strong><CountUp :value="pendingCount" /></strong><small>{{ sar(c('draft').total + c('pending').total + c('returned').total) }}</small></div>
@@ -88,7 +94,11 @@ function saved(r: { id: string }) {
                 <td>
                   <span class="pm-pill" :style="{ '--c': VOUCHER_STATUS[r.status].color }">{{ VOUCHER_STATUS[r.status].label }}</span>
                   <span v-if="r.stageName" class="pm-muted">{{ r.stageName }}</span>
-                  <span v-if="r.requestKind" class="pm-muted req">طلب {{ r.requestKind === 'draft' ? 'إعادة للمسودة' : 'إلغاء' }}</span>
+                  <span v-if="r.requestKind" class="pm-muted req">طلب {{ r.requestKind === 'draft' ? 'إعادة للمسودة' : r.requestKind === 'amend' ? 'تعديل بقيد عكسي' : 'إلغاء' }}</span>
+                  <span v-if="r.amended" class="pm-muted">عُدِّل بقيد عكسي وسند جديد</span>
+                  <span v-if="r.amendedFrom" class="pm-muted">معدَّل من سند سابق</span>
+                  <span v-if="r.status === 'completing'" class="pm-muted need">أرفق مستند الصرف من البنك</span>
+                  <span v-if="r.noCompletionDoc" class="nodoc" title="حدد المحاسب أنه لا يوجد مستند إتمام صرف">⊘ لا يوجد مستند إتمام صرف</span>
                 </td>
               </tr>
               <tr v-if="!data.items.length"><td colspan="7" class="pm-empty">لا توجد سندات</td></tr>
@@ -111,5 +121,8 @@ td .pm-muted { display: block; }
 .voided .desc { text-decoration: line-through; }
 tr.mine { box-shadow: inset 4px 0 0 #6366f1; background: #eef2ff; }
 .req { color: #b45309 !important; font-weight: 600; }
+.need { color: #0369a1 !important; font-weight: 600; }
+.nodoc { display: inline-block; margin-top: 4px; font-size: .74rem; font-weight: 700; color: #7c2d12; background: #ffedd5; border: 1px dashed #fb923c; border-radius: 999px; padding: 1px 8px; }
+.done-alert { width: 100%; text-align: start; cursor: pointer; display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; font: inherit; }
 .vmodal { max-width: 900px; padding: 0; background: none; box-shadow: none; }
 </style>

@@ -14,6 +14,7 @@ export const ACC_PERMISSIONS = {
   unpost: 'accounting.entries.unpost',
   cancel: 'accounting.entries.cancel',
   approveReceiptCancel: 'accounting.receipts.cancel_approve',
+  amendReceipts: 'accounting.receipts.amend',
   closePeriods: 'accounting.periods.close',
   reopenPeriods: 'accounting.periods.reopen',
   reports: 'accounting.reports.read',
@@ -28,6 +29,8 @@ export const ACC_PERMISSIONS = {
   assetsBudget: 'accounting.assets.budget',
   payables: 'accounting.payables.manage',
   statements: 'accounting.statements.prepare',
+  bankRecPrepare: 'accounting.bankrec.prepare',
+  bankRecApprove: 'accounting.bankrec.approve',
 } as const;
 
 const P = ACC_PERMISSIONS;
@@ -35,7 +38,7 @@ const P = ACC_PERMISSIONS;
 export const accountingManifest: ErpModuleManifest = {
   code: 'accounting',
   name: 'النظام المالي',
-  description: 'الدليل المحاسبي والحسابات التحليلية، القيود والسندات، الترحيل وإغلاق الفترات، البنوك والشركاء والمستودعات',
+  description: 'الدليل المحاسبي والحسابات التحليلية، القيود والسندات، الترحيل وإغلاق الفترات، البنوك والتسويات البنكية والشركاء والمستودعات',
   icon: 'ledger',
   version: '1.0.0',
   alwaysEnabled: true,
@@ -53,7 +56,8 @@ export const accountingManifest: ErpModuleManifest = {
     { code: P.post, name: 'ترحيل القيود (منفردة وجماعية)' },
     { code: P.unpost, name: 'فك ترحيل القيود في الشهور المفتوحة' },
     { code: P.cancel, name: 'إلغاء القيود وطلب إلغاء سندات القبض أو إعادتها للمسودة' },
-    { code: P.approveReceiptCancel, name: 'الاعتماد الثاني لإلغاء سندات القبض أو إعادتها للمسودة' },
+    { code: P.approveReceiptCancel, name: 'الاعتماد الثاني لإلغاء سندات القبض أو تعديلها بقيد عكسي' },
+    { code: P.amendReceipts, name: 'طلب تعديل سند قبض معتمد بقيد عكسي (يُلغى السند ويُنشأ سند جديد برقم جديد)' },
     { code: P.closePeriods, name: 'إغلاق الشهور والسنوات المالية' },
     { code: P.reopenPeriods, name: 'فك إغلاق الشهور والسنوات المالية' },
     { code: P.reports, name: 'تقارير النظام المالي' },
@@ -68,6 +72,8 @@ export const accountingManifest: ErpModuleManifest = {
     { code: P.assetsBudget, name: 'الأصول الثابتة: إعداد الموازنة الرأسمالية واعتمادها' },
     { code: P.payables, name: 'مستحقات الموردين: تسجيل فواتير الموردين المطابقة وإلغاء تسجيلها وإصدار سندات سدادها' },
     { code: P.statements, name: 'القوائم المالية: ربط الدليل ببنود القوائم ومشروع توزيع الأرباح وإصدار الملف النهائي للمراجع' },
+    { code: P.bankRecPrepare, name: 'التسويات البنكية: إعداد التسوية وإدخال كشف البنك والمطابقة ورفعها للاعتماد' },
+    { code: P.bankRecApprove, name: 'التسويات البنكية: اعتماد التسوية أو إعادتها للتعديل، وإعادة فتح آخر تسوية معتمدة' },
   ],
   settingsPermission: P.settings,
   menu: [
@@ -84,6 +90,7 @@ export const accountingManifest: ErpModuleManifest = {
     { label: 'قيود فواتير المبيعات', path: '/accounting/documents/sale', permission: P.read, group: 'العمليات' },
     { label: 'ترحيل القيود', path: '/accounting/posting', permission: P.post, group: 'الترحيل والإغلاق' },
     { label: 'إغلاق الفترات', path: '/accounting/periods', permission: P.closePeriods, anyOf: [P.reopenPeriods], group: 'الترحيل والإغلاق' },
+    { label: 'التسويات البنكية', path: '/accounting/bank-recs', permission: P.bankRecPrepare, anyOf: [P.bankRecApprove, P.reports], group: 'الترحيل والإغلاق' },
     { label: 'محاضر جرد السندات', path: '/accounting/inventory', permission: P.read, group: 'الترحيل والإغلاق' },
     { label: 'الحسابات المالية', path: '/accounting/accounts', permission: P.read, group: 'الدليل المحاسبي' },
     { label: 'الحسابات التحليلية', path: '/accounting/analytic', permission: P.read, group: 'الدليل المحاسبي' },

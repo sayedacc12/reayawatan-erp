@@ -59,7 +59,9 @@ async function submitSetup() {
     data.value = await api<Overview>('/accounting/setup', {
       method: 'POST',
       json: {
-        fiscalYear: form.fiscalYear, startDate: form.startDate, endDate: form.endDate, isFirstYear: form.isFirstYear,
+        // السنة الأولى: إعدادات السنة المالية العادية مجمدة ولا تُرسل
+        fiscalYear: form.isFirstYear ? null : form.fiscalYear, startDate: form.isFirstYear ? null : form.startDate,
+        endDate: form.isFirstYear ? null : form.endDate, isFirstYear: form.isFirstYear,
         firstYearStart: form.isFirstYear ? form.firstYearStart : null, firstYearEnd: form.isFirstYear ? form.firstYearEnd : null,
         taxNumber: form.taxNumber || null, receiptStart: form.isFirstYear ? null : form.receiptStart, paymentStart: form.isFirstYear ? null : form.paymentStart,
       },
@@ -129,8 +131,9 @@ async function saveTax() {
         <h1>الافتتاحيات والسنوات المالية</h1>
         <p class="pm-sub">بيانات السنة المالية، ومدى أرقام السندات، وإغلاق الشهور والسنوات، وفتح السنة الجديدة بقيد افتتاحي آلي.</p>
       </div>
-      <div v-if="data?.nextYear && session.can(P.setup)" class="pm-actions">
-        <button class="btn ac-glow" :disabled="!data.nextYear.canOpen || busy" @click="openNext">فتح السنة المالية {{ data.nextYear.name }}</button>
+      <!-- السنة التالية لا تظهر ولا تُسجل إلا حين يحين وقت فتحها (آخر شهرين من السنة) -->
+      <div v-if="data?.nextYear?.canOpen && session.can(P.setup)" class="pm-actions">
+        <button class="btn ac-glow" :disabled="busy" @click="openNext">فتح السنة المالية {{ data.nextYear.name }}</button>
       </div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
@@ -151,10 +154,15 @@ async function saveTax() {
         <h2>شاشة الافتتاحيات</h2>
         <p v-if="!session.can(P.setup)" class="pm-empty">لم تُعدّ الافتتاحيات بعد، والإعداد يحتاج صلاحية الافتتاحيات.</p>
         <form v-else @submit.prevent="submitSetup">
+          <fieldset :class="['yearbox', { frozen: form.isFirstYear }]" :disabled="form.isFirstYear">
+            <div class="field-row">
+              <label class="field"><span>السنة المالية</span><input v-model.number="form.fiscalYear" class="input" type="number" min="2000" max="2100" :required="!form.isFirstYear" /></label>
+              <label class="field"><span>بداية السنة المالية</span><input v-model="form.startDate" class="input" type="date" :required="!form.isFirstYear" /></label>
+              <label class="field"><span>نهاية السنة المالية</span><input v-model="form.endDate" class="input" type="date" :required="!form.isFirstYear" /></label>
+            </div>
+            <p v-if="form.isFirstYear" class="pm-muted frozen-note">🔒 هذه الإعدادات مجمدة ولا يُعتد بها، لأن هذه هي السنة المالية الأولى. تُؤخذ السنة وتواريخها من إعدادات السنة الأولى في الأسفل.</p>
+          </fieldset>
           <div class="field-row">
-            <label class="field"><span>السنة المالية</span><input v-model.number="form.fiscalYear" class="input" type="number" min="2000" max="2100" required /></label>
-            <label class="field"><span>بداية السنة المالية</span><input v-model="form.startDate" class="input" type="date" required /></label>
-            <label class="field"><span>نهاية السنة المالية</span><input v-model="form.endDate" class="input" type="date" required /></label>
             <label class="field"><span>الرقم الضريبي (من البيانات الأساسية للشركة)</span><input v-model="form.taxNumber" class="input ac-code" inputmode="numeric" maxlength="15" placeholder="15 رقمًا" /></label>
           </div>
           <label class="check first"><input v-model="form.isFirstYear" type="checkbox" /> هل هذه هي السنة المالية الأولى للشركة؟</label>
@@ -162,7 +170,7 @@ async function saveTax() {
             <div v-if="form.isFirstYear" class="field-row firstbox">
               <label class="field"><span>بداية السنة المالية الأولى</span><input v-model="form.firstYearStart" class="input" type="date" required /></label>
               <label class="field"><span>نهاية السنة المالية الأولى</span><input v-model="form.firstYearEnd" class="input" type="date" required /></label>
-              <p class="pm-muted" style="grid-column: 1 / -1; margin: 0">السنة الأولى قد تكون أقصر أو أطول من 12 شهرًا (حتى 24 شهرًا). أرقام سندات القبض والصرف تبدأ فيها من 1 تلقائيًا.</p>
+              <p class="pm-muted" style="grid-column: 1 / -1; margin: 0">تُسمى السنة الأولى بسنة نهايتها ({{ form.firstYearEnd.slice(0, 4) }})، والسنوات التالية 12 شهرًا تبدأ بعد نهايتها مباشرة. السنة الأولى قد تكون أقصر أو أطول من 12 شهرًا (حتى 24 شهرًا). أرقام سندات القبض والصرف تبدأ فيها من 1 تلقائيًا.</p>
             </div>
             <div v-else class="field-row firstbox">
               <label class="field"><span>أول رقم لسندات القبض</span><input v-model.number="form.receiptStart" class="input" type="number" min="1" required /></label>
@@ -181,11 +189,6 @@ async function saveTax() {
             <small>{{ y.startDate }} ← {{ y.endDate }}</small>
             <span class="pm-pill" :style="{ '--c': y.status === 'closed' ? '#64748b' : '#10b981' }">{{ y.status === 'closed' ? 'مغلقة' : y.isCurrent ? 'الحالية' : 'مفتوحة' }}</span>
           </button>
-          <div v-if="data.nextYear" class="ycard next">
-            <b>{{ data.nextYear.name }}</b>
-            <small>{{ data.nextYear.startDate }} ← {{ data.nextYear.endDate }}</small>
-            <span class="pm-muted">{{ data.nextYear.canOpen ? 'متاح فتحها الآن' : `تُفتح من ${data.nextYear.opensOn}` }}</span>
-          </div>
         </div>
 
         <template v-if="year">
@@ -252,6 +255,11 @@ async function saveTax() {
 
 <style scoped>
 .setup form { max-width: 880px; }
+.yearbox { border: 0; padding: 0; margin: 0; min-width: 0; transition: opacity .25s, filter .25s; }
+.yearbox.frozen { padding: 12px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); margin-bottom: 8px; }
+.yearbox.frozen .field-row { opacity: .5; filter: grayscale(1); }
+.yearbox.frozen input { cursor: not-allowed; }
+.frozen-note { margin: 8px 0 0; font-size: .88rem; }
 .check.first { display: flex; gap: 8px; align-items: center; margin: 6px 0 12px; font-weight: 600; }
 .firstbox { padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px dashed var(--border); margin-bottom: 12px; }
 .fade-enter-active, .fade-leave-active { transition: opacity .25s, transform .25s var(--ease); }
@@ -264,5 +272,4 @@ async function saveTax() {
 .ycard:hover { transform: translateY(-2px); }
 .ycard.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft), 0 10px 26px rgba(15,118,110,.15); }
 .ycard.closed b { color: var(--muted); }
-.ycard.next { border-style: dashed; cursor: default; background: transparent; box-shadow: none; }
 </style>

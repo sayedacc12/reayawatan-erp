@@ -5,8 +5,9 @@ import { useRouter } from 'vue-router';
 import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
+import CollectionCustomer from '../components/CollectionCustomer.vue';
 import CustomerForm from '../components/CustomerForm.vue';
-import { BL, addressText, billingLookups, fmtDate, money, sar } from '../lib';
+import { BL, COLLECT_VIEW, addressText, billingLookups, fmtDate, money, sar } from '../lib';
 import '../../../shared/module.css';
 import '../../procurement/procurement.css';
 import '../billing.css';
@@ -19,6 +20,8 @@ const c = ref<any>(null);
 const st = ref<any>(null);
 const lk = ref<any>(null);
 const editing = ref(false);
+const collecting = ref(false);
+const canCollect = COLLECT_VIEW.some((p) => session.can(p));
 const period = ref({ from: '', to: '' });
 async function loadStatement() {
   const q = new URLSearchParams(Object.entries(period.value).filter(([, v]) => v) as [string, string][]);
@@ -53,6 +56,8 @@ const printPage = () => window.print();
       </div>
       <div class="pc-inline pc-noprint">
         <button v-if="session.can(BL.invoices) && c.isActive" class="btn btn-primary" @click="router.push(`/billing/invoices/new?customer=${c.id}`)">فاتورة جديدة</button>
+        <button v-if="canCollect" class="btn" @click="collecting = true">ملف التحصيل</button>
+        <button v-if="session.can(BL.invoices) && c.isActive" class="btn" @click="router.push(`/billing/quotations/new?customer=${c.id}`)">عرض سعر</button>
         <button v-if="session.can(BL.customers)" class="btn" @click="editing = true">تعديل</button>
         <button class="btn" @click="printPage">طباعة الكشف</button>
       </div>
@@ -64,6 +69,9 @@ const printPage = () => window.print();
         <div><dt>العنوان الوطني</dt><dd>{{ addressText(c.address) }}</dd></div>
         <div><dt>الجوال</dt><dd class="pc-code">{{ c.phone ?? '—' }}</dd></div>
         <div><dt>البريد</dt><dd class="pc-code">{{ c.email ?? '—' }}</dd></div>
+        <div><dt>شرط الدفع</dt><dd>{{ c.paymentTerm ? lk?.paymentTerms?.[c.paymentTerm] : 'الافتراضي' }}<template v-if="c.paymentTerm === 'net' && c.paymentDays !== null"> · {{ c.paymentDays }} يومًا</template></dd></div>
+        <div><dt>حد الائتمان</dt><dd>{{ c.creditLimit === null || c.creditLimit === undefined ? 'بلا حد' : sar(c.creditLimit) }}</dd></div>
+        <div><dt>موظف المبيعات</dt><dd>{{ c.salespersonName ?? '—' }}</dd></div>
         <div><dt>حساب الشريك في المالي</dt><dd>{{ c.partnerId ? 'مرتبط' : 'يُنشأ عند أول فاتورة' }}</dd></div>
       </dl>
       <p v-if="c.notes" class="pm-muted" style="white-space: pre-line; margin: 8px 0 0">{{ c.notes }}</p>
@@ -95,6 +103,7 @@ const printPage = () => window.print();
       </div>
       <small class="pm-muted">التحصيلات من سندات القبض المعتمدة فقط.</small>
     </section>
+    <CollectionCustomer v-if="collecting && lk" :customer-id="c.id" :lk="lk" @close="collecting = false" @changed="loadStatement" />
     <CustomerForm v-if="editing && lk" :lk="lk" :customer="c" @saved="saved" @close="editing = false" />
   </div>
 </template>

@@ -25,7 +25,7 @@ export class TeamSeed {
       quality: [Q.read, Q.context, Q.documents, Q.reviewDocs, Q.audits, Q.ncr, Q.closeNcr, Q.risks, Q.objectives, Q.reviews, Q.feedback, Q.reports],
       caseManager: [W.read, W.leadsRead, W.leadsManage, W.bookings, Q.read, Q.feedback],
       fundraiser: [W.read, W.leadsRead, W.leadsManage, PT.read, PT.partners, PT.evaluate, PT.contracts, PT.reports],
-      finance: [A.read, A.receipts, A.payments, A.approveVouchers, A.entries, A.post, A.cancel, A.partners, A.banks, A.reports,
+      finance: [A.read, A.receipts, A.payments, A.approveVouchers, A.entries, A.post, A.cancel, A.amendReceipts, A.partners, A.banks, A.reports, A.bankRecPrepare,
         // شؤون الموظفين تتبع الإدارة المالية والإدارية: خطوة «شؤون الموظفين» في طلبات الخدمة الذاتية
         'hr.requests.read', 'hr.requests.approve', 'hr.separations.approve',
         // المالية تعتمد الحسابات البنكية للموردين (فصل المهام عن مسجّلها في المشتريات)

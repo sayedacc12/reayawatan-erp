@@ -20,6 +20,8 @@ export interface MailLayout {
   /** جدول بيانات مختصر (العنوان: القيمة) */
   facts?: { label: string; value: string; ltr?: boolean }[];
   button?: { label: string; url: string };
+  /** روابط إضافية صغيرة تحت الزر (مثل إضافة الموعد إلى التقويم) */
+  links?: { label: string; url: string }[];
   /** ملاحظة صغيرة أسفل الرسالة */
   note?: string;
 }
@@ -46,6 +48,9 @@ export function mailLayout(m: MailLayout): MailContent {
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 20px"><tr><td style="border-radius:10px;background:#164e38"><a href="${esc(m.button.url)}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:${font};font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px">${esc(m.button.label)}</a></td></tr></table>
        <p style="margin:0 0 16px;font-size:12px;color:#6b7280;line-height:1.7">إذا لم يعمل الزر، انسخ هذا الرابط في المتصفح:<br><span dir="ltr" style="word-break:break-all;color:#164e38">${esc(m.button.url)}</span></p>`
     : '';
+  const links = m.links?.length
+    ? `<p style="margin:0 0 16px;font-size:13px;line-height:2">${m.links.map((l) => `<a href="${esc(l.url)}" target="_blank" style="color:#1f7a4d;font-weight:600">${esc(l.label)}</a>`).join(' &nbsp;·&nbsp; ')}</p>`
+    : '';
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(m.subject ?? m.title)}</title></head>
 <body style="margin:0;padding:0;background:#eef2ec;font-family:${font}" dir="rtl">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2ec;padding:24px 12px"><tr><td align="center">
@@ -56,7 +61,7 @@ export function mailLayout(m: MailLayout): MailContent {
 </td></tr>
 <tr><td style="padding:28px;text-align:right;font-family:${font}">
 <h1 style="margin:0 0 16px;font-size:20px;color:#164e38;line-height:1.6">${esc(m.title)}</h1>
-${m.greeting ? p(m.greeting) : ''}${(m.paragraphs ?? []).map(p).join('')}${facts}${button}
+${m.greeting ? p(m.greeting) : ''}${(m.paragraphs ?? []).map(p).join('')}${facts}${button}${links}
 ${m.note ? `<p style="margin:0;font-size:12px;color:#6b7280;line-height:1.8;border-top:1px solid #eef2ec;padding-top:14px">${esc(m.note)}</p>` : ''}
 </td></tr>
 <tr><td style="background:#f6f8f5;padding:14px 28px;text-align:center;font-size:11px;color:#9ca3af;font-family:${font}">رسالة آلية من نظام رعاية وطن. يُرجى عدم مشاركة بيانات الدخول مع أي شخص.</td></tr>
@@ -67,6 +72,7 @@ ${m.note ? `<p style="margin:0;font-size:12px;color:#6b7280;line-height:1.8;bord
     ...(m.paragraphs ?? []).flatMap((x) => [x, '']),
     ...(m.facts ?? []).map((f) => `${f.label}: ${f.value}`),
     ...(m.button ? ['', `${m.button.label}: ${m.button.url}`] : []),
+    ...(m.links ?? []).map((l) => `${l.label}: ${l.url}`),
     ...(m.note ? ['', m.note] : []),
     '', '— رعاية وطن',
   ].join('\n');
@@ -123,6 +129,20 @@ export const templates = {
     facts: [{ label: 'اسم الدخول', value: v.login, ltr: true }, { label: 'كلمة المرور المؤقتة', value: v.password, ltr: true }],
     button: btn('الدخول إلى المنصة', v.path, v.origin),
     note: 'إذا لم تطلب كلمة مرور جديدة فتواصل مع إدارة المنصة فورًا.',
+  }),
+
+  /** كلمة مرور مؤقتة لموظف شركة أو عضو فريق المنصة: لحساب جديد أو لإعادة تعيين كلمة المرور */
+  accountTempPassword: (v: { place: string; name: string; login: string; password: string; path: string; isNew: boolean; origin?: string | null }) => mailLayout({
+    title: v.isNew ? `حسابك في ${v.place} جاهز` : 'كلمة مرور مؤقتة جديدة',
+    subject: v.isNew ? `بيانات الدخول إلى ${v.place}` : `كلمة مرور مؤقتة جديدة - ${v.place}`,
+    greeting: `السلام عليكم ${v.name}،`,
+    paragraphs: [
+      v.isNew ? `أنشئ لك حساب في ${v.place}، وهذه بيانات دخولك.` : `أنشئت لك كلمة مرور مؤقتة جديدة للدخول إلى ${v.place}، وتوقفت كلمة المرور السابقة.`,
+      'كلمة المرور صالحة 24 ساعة، وسيطلب منك النظام اختيار كلمة مرور جديدة عند أول دخول.',
+    ],
+    facts: [{ label: 'اسم الدخول', value: v.login, ltr: true }, { label: 'كلمة المرور المؤقتة', value: v.password, ltr: true }],
+    button: btn('الدخول', v.path, v.origin),
+    note: v.isNew ? 'إذا لم تكن تتوقع هذه الرسالة فتجاهلها.' : 'إذا لم تطلب كلمة مرور جديدة فتواصل مع مسؤول الحسابات فورًا.',
   }),
 
   lifecycle: (v: { orgName: string; stage: 'trial_ending' | 'trial_expired' | 'mutual' | 'final'; endsOn: string | null; deleteOn: string; days: number; slug: string }) => {

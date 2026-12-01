@@ -34,7 +34,18 @@ export class MeetingsSeed {
     const org = t.admin.organizationId;
     const s = await this.core.settings(org);
     await this.db.query(`UPDATE mtg_settings SET minutes_footer = $2 WHERE organization_id = $1`, [org, 'حُرر هذا المحضر في نظام سنابل، ويُتحقق من صحة توقيعاته برمز التحقق المطبوع عليه.']);
-    void s;
+    // البيانات التجريبية لا ترسل دعوات ولا طلبات توقيع ولا تذكيرات لأحد (قد تُضاف لشركة حقيقية):
+    // يُوقف الإرسال أثناء التعبئة ثم يعود كما كان، واجتماعاتها بلا علامة «أُرسلت الدعوات» فلا يذكّر بها النظام لاحقًا.
+    await this.db.query(`UPDATE mtg_settings SET notify_enabled = false WHERE organization_id = $1`, [org]);
+    try {
+      await this.fill(t, password, origin, presigned);
+    } finally {
+      await this.db.query(`UPDATE mtg_settings SET notify_enabled = $2 WHERE organization_id = $1`, [org, s.notifyEnabled]);
+    }
+  }
+
+  private async fill(t: CommsTeam, password: string, origin: string, presigned: string[]) {
+    const org = t.admin.organizationId;
     const assembly = await this.core.assemblyMembers(org);
     const [unit] = await this.db.query(`SELECT id FROM hr_units WHERE organization_id = $1 AND name = 'إدارة البرامج والخدمات'`, [org]);
     const u = (a: { id: string }, role: string, title: string | null = null, voting = true) => ({ type: 'user' as const, userId: a.id, role: role as 'member', title, voting });
