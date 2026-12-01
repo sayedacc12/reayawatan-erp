@@ -466,7 +466,7 @@ export class VouchersService {
   /**
    * هل يحتاج سند الصرف مرحلة «إتمام الصرف» (إرفاق مستند البنك) قبل ترحيل قيده؟
    * لا يحتاجها سند القبض، ولا سند الصرف الآجل (لا خروج للنقد فيه)، ولا السند المعلَّم بـ«لا يوجد مستند إتمام صرف»،
-   * ولا سندات الجمعية التي أوقفت المرحلة من الإعدادات.
+   * ولا سندات الشركة التي أوقفت المرحلة من الإعدادات.
    */
   private async needsCompletion(em: EntityManager, v: Voucher) {
     if (v.kind !== 'payment' || v.method === 'credit' || v.noCompletionDoc) return false;

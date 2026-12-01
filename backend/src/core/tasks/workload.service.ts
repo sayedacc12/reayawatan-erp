@@ -22,7 +22,7 @@ type Counts = Record<string, { tasks: number; urgent: number; kpis: number; requ
  */
 @Injectable()
 export class WorkloadService {
-  /** أعداد جدول المستخدمين تُحفظ دقيقة لكل جمعية، فتكرار فتح الشاشة لا يعيد الحساب */
+  /** أعداد جدول المستخدمين تُحفظ دقيقة لكل شركة، فتكرار فتح الشاشة لا يعيد الحساب */
   private readonly countsMemo = new Map<string, { at: number; value: Promise<Counts> }>();
 
   constructor(private readonly registry: TasksRegistry) {}
@@ -62,7 +62,7 @@ export class WorkloadService {
     return { tasks: clean(w.tasks), kpis: clean(w.kpis), requests: clean(w.requests) };
   }
 
-  /** أعداد المهام والمؤشرات والطلبات لمستخدمي جمعية (لجدول المستخدمين)، بتوازٍ محدود وتخزين مؤقت دقيقة */
+  /** أعداد المهام والمؤشرات والطلبات لمستخدمي شركة (لجدول المستخدمين)، بتوازٍ محدود وتخزين مؤقت دقيقة */
   counts(org: string, load: () => Promise<OrgUser[]>): Promise<Counts> {
     const hit = this.countsMemo.get(org);
     if (hit && Date.now() - hit.at < 60_000) return hit.value;

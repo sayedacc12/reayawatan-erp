@@ -6,7 +6,7 @@ import { AppModule } from '../src/app.module';
 import { MailService } from '../src/core/mail/mail.service';
 import { configureApp } from '../src/main';
 
-/** إرسال كلمة المرور المؤقتة إلى بريد صاحب الحساب: موظفو الجمعية وفريق المنصة */
+/** إرسال كلمة المرور المؤقتة إلى بريد صاحب الحساب: موظفو الشركة وفريق المنصة */
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
 
 describe('Temporary password by email', () => {
@@ -35,7 +35,7 @@ describe('Temporary password by email', () => {
     http = request(app.getHttpServer());
     mail = app.get(MailService);
     platform = await login('admin', 'Platform123');
-    for (const [name, slug, email] of [['جمعية الخير', 'alkhair', 'alkhair@test.org'], ['جمعية البر', 'albir', 'albir@test.org']]) {
+    for (const [name, slug, email] of [['شركة الخير', 'alkhair', 'alkhair@test.org'], ['شركة البر', 'albir', 'albir@test.org']]) {
       await http.post('/api/platform/organizations').set(as(platform)).send({
         name, slug, adminFullName: 'مدير', adminEmail: email, adminPassword: 'Admin12345',
       }).expect(201);
@@ -56,7 +56,7 @@ describe('Temporary password by email', () => {
     expect(res.body.temp.emailedTo).toBe('sara@test.org');
     await mail.processQueue();
     const [m] = mail.sentTo('sara@test.org');
-    expect(m.subject).toContain('جمعية الخير');
+    expect(m.subject).toContain('شركة الخير');
     expect(m.text).toContain(res.body.temp.password);
     expect(m.html).toContain('https://sanabel.test/o/alkhair');
     const t = await login('sara@test.org', res.body.temp.password, 'alkhair');
@@ -130,7 +130,7 @@ describe('Temporary password by email', () => {
     const resend = await http.post(`/api/support-desk/team/${r.body.id}/temp-password/email`).set(as(platform)).send({ password: again.body.password }).expect(201);
     expect(resend.body.emailedTo).toBe('noura@sanabel.test');
     await http.post(`/api/support-desk/team/${r.body.id}/temp-password/email`).set(as(admin)).send({ password: again.body.password }).expect(403);
-    // مالك المنصة لا يُعاد تعيينه من هنا، ولا يصل موظف الجمعية لهذه الشاشة
+    // مالك المنصة لا يُعاد تعيينه من هنا، ولا يصل موظف الشركة لهذه الشاشة
     const [{ id: ownerId }] = await app.get(DataSource).query(`SELECT id FROM users WHERE is_platform_admin AND platform_role IS NULL LIMIT 1`);
     await http.post(`/api/support-desk/team/${ownerId}/temp-password`).set(as(platform)).expect(403);
     await http.post(`/api/support-desk/team/${r.body.id}/temp-password`).set(as(admin)).expect(403);

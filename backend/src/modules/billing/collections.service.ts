@@ -343,7 +343,7 @@ export class CollectionsService implements OnApplicationBootstrap, OnApplication
         { label: d.installments.length > 1 ? `القسط ${i.no}` : 'المبلغ المستحق', value: `${i.open.toFixed(2)} ريال`, ltr: true },
         { label: 'تاريخ الاستحقاق', value: i.dueDate, ltr: true },
       ],
-      note: `رسالة من ${orgName} عبر منصة سنابل.`,
+      note: `رسالة من ${orgName}.`,
     });
   }
 
@@ -376,7 +376,7 @@ export class CollectionsService implements OnApplicationBootstrap, OnApplication
     return { sent: true, to: c.email };
   }
 
-  /** المرور الدوري: لكل جمعية فعّلت التذكير، يُرسل تذكير قبل الاستحقاق بالأيام المحددة، وبعده في الأيام المحددة، مرة واحدة لكل قسط ومرحلة */
+  /** المرور الدوري: لكل شركة فعّلت التذكير، يُرسل تذكير قبل الاستحقاق بالأيام المحددة، وبعده في الأيام المحددة، مرة واحدة لكل قسط ومرحلة */
   async remindAll() {
     const today = blToday();
     const orgs: { id: string; name: string; reminders: BlSettings['reminders'] }[] = await this.db.query(

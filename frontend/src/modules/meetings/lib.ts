@@ -56,7 +56,7 @@ export function meetingIcs(m: { id: string; refNo: string; title: string; date: 
   const where = [m.location, m.onlineLink].filter(Boolean).join(' - ');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const lines = [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Sanabel//Meetings//AR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ReayaWatan//Meetings//AR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     'BEGIN:VTIMEZONE', 'TZID:Asia/Riyadh', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0300', 'TZOFFSETTO:+0300', 'TZNAME:AST', 'END:STANDARD', 'END:VTIMEZONE',
     'BEGIN:VEVENT', `UID:${m.id}@sanabel`, `DTSTAMP:${stamp}`, `DTSTART;TZID=Asia/Riyadh:${d(m.date, m.startTime)}`, `DTEND;TZID=Asia/Riyadh:${d(endDate, end)}`,
     `SUMMARY:${esc(m.title)}`, `DESCRIPTION:${esc(`${m.body.name} - ${m.refNo}`)}`, ...(where ? [`LOCATION:${esc(where)}`] : []),

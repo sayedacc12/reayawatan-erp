@@ -9,7 +9,7 @@ import { MessageRulesService, render } from '../src/core/messaging/message-rules
 import { smsSegments, testSent, toIntlPhone } from '../src/core/messaging/messaging-providers';
 import { sealSecret, unsealSecret } from '../src/core/messaging/messaging-vault';
 
-/** الرسائل النصية والواتساب لكل جمعية: الإعدادات المشفرة، والصلاحيات، والعزل، والطابور، والإشعارات */
+/** الرسائل النصية والواتساب لكل شركة: الإعدادات المشفرة، والصلاحيات، والعزل، والطابور، والإشعارات */
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
 
 describe('Org messaging (SMS / WhatsApp)', () => {
@@ -30,7 +30,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
   const WA_TOKEN = 'EAAG-whatsapp-system-user-token-0001';
   const base = {
     smsEnabled: true, smsProvider: 'taqnyat', smsSender: 'Sanabel', smsSecret: SMS_KEY,
-    waEnabled: false, dailyLimit: 3, events: { beneficiaryRequest: { channel: 'sms' } },
+    waEnabled: false, dailyLimit: 3, events: { meetingInvite: { channel: 'sms' } },
   };
 
   beforeAll(async () => {
@@ -47,11 +47,23 @@ describe('Org messaging (SMS / WhatsApp)', () => {
     http = request(app.getHttpServer());
     messaging = app.get(MessagingService);
     db = app.get(DataSource);
+    // رعاية وطن بلا وحدة طلبات مستفيدين: مصدر أحداث تجريبي بنفس الشكل لاختبار قواعد الإرسال
+    app.get(MessageRulesService).registerSource({
+      code: 'beneficiaryRequest',
+      name: 'طلبات تجريبية',
+      events: [
+        { code: 'beneficiaryRequest.stageEntered', name: 'وصول الطلب إلى مرحلة', needsStage: true },
+        { code: 'beneficiaryRequest.approved', name: 'اعتماد الطلب نهائيًا' },
+        { code: 'beneficiaryRequest.rejected', name: 'رفض الطلب' },
+      ],
+      placeholders: ['اسم المستفيد', 'رقم الطلب', 'الحالة'],
+      stages: async () => [],
+    });
     const platform = await login('admin', 'Platform123');
     const ids: string[] = [];
     for (const [slug, email] of [['a', 'a@msg.org'], ['b', 'b@msg.org']]) {
       const o = await http.post('/api/platform/organizations').set(as(platform)).send({
-        name: `جمعية ${slug}`, slug: `msg-${slug}`, adminFullName: 'مدير', adminEmail: email, adminPassword: 'Admin12345',
+        name: `شركة ${slug}`, slug: `msg-${slug}`, adminFullName: 'مدير', adminEmail: email, adminPassword: 'Admin12345',
       }).expect(201);
       ids.push(o.body.id);
     }
@@ -87,7 +99,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
   it('starts switched off; only the settings manager can read or change it', async () => {
     const v = await http.get('/api/messaging/settings').set(as(admin)).expect(200);
     expect(v.body).toMatchObject({ smsEnabled: false, waEnabled: false, smsReady: false, hasSmsSecret: false, dailyLimit: 200 });
-    expect(v.body.events.beneficiaryRequest.channel).toBe('off');
+    expect(v.body.events.meetingInvite.channel).toBe('off');
     await http.get('/api/messaging/settings').set(as(clerk)).expect(403);
     await http.put('/api/messaging/settings').set(as(clerk)).send(base).expect(403);
     await http.post('/api/messaging/test').set(as(clerk)).send({ channel: 'sms', to: '0551234567' }).expect(403);
@@ -98,7 +110,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
     await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, smsSecret: undefined }).expect(400);
     await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, smsProvider: 'other' }).expect(400);
     await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, smsProvider: 'msegat' }).expect(400); // اسم المستخدم مطلوب
-    await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, events: { beneficiaryRequest: { channel: 'whatsapp' } } }).expect(400);
+    await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, events: { meetingInvite: { channel: 'whatsapp' } } }).expect(400);
     await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, organizationId: orgB }).expect(400);
     const ok = await http.put('/api/messaging/settings').set(as(admin)).send(base).expect(200);
     expect(ok.body).toMatchObject({ smsEnabled: true, smsReady: true, hasSmsSecret: true, smsSecretHint: '6789' });
@@ -108,7 +120,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
     // الحفظ بلا مفتاح جديد يبقي المحفوظ
     const again = await http.put('/api/messaging/settings').set(as(admin)).send({ ...base, smsSecret: undefined }).expect(200);
     expect(again.body.hasSmsSecret).toBe(true);
-    // جمعية أخرى لا ترى شيئًا من إعدادات الأولى
+    // شركة أخرى لا ترى شيئًا من إعدادات الأولى
     const other = await http.get('/api/messaging/settings').set(as(otherAdmin)).expect(200);
     expect(other.body).toMatchObject({ smsEnabled: false, hasSmsSecret: false, smsSender: null });
   });
@@ -129,14 +141,14 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       .send({ channel: 'sms', to: '0559876543', toName: 'داعم', body: 'شكرًا لدعمكم المستمر' }).expect(201);
     expect(sent.body).toMatchObject({ status: 'queued', to: '966559876543', segments: 1, createdByName: 'موظف التواصل', kind: 'manual' });
     await http.post('/api/messaging/send').set(as(clerk)).send({ channel: 'whatsapp', to: '0559876543', body: 'مرحبا' }).expect(400);
-    await http.post('/api/messaging/send').set(as(otherAdmin)).send({ channel: 'sms', to: '0559876543', body: 'مرحبا' }).expect(400); // جمعية ب غير مضبوطة
+    await http.post('/api/messaging/send').set(as(otherAdmin)).send({ channel: 'sms', to: '0559876543', body: 'مرحبا' }).expect(400); // شركة ب غير مضبوطة
     expect(await messaging.processQueue()).toBe(1);
     const log = await http.get('/api/messaging/messages').set(as(admin)).expect(200);
     expect(log.body.items.map((m: { kind: string; status: string }) => `${m.kind}:${m.status}`)).toEqual(['manual:sent', 'test:sent']);
     const filtered = await http.get('/api/messaging/messages?q=0559876543').set(as(admin)).expect(200);
     expect(filtered.body.total).toBe(1);
     const otherLog = await http.get('/api/messaging/messages').set(as(otherAdmin)).expect(200);
-    expect(otherLog.body.total).toBe(0); // رُفضت محاولة جمعية ب قبل الطابور
+    expect(otherLog.body.total).toBe(0); // رُفضت محاولة شركة ب قبل الطابور
   });
 
   it('respects the daily limit and keeps the rest queued', async () => {
@@ -150,19 +162,19 @@ describe('Org messaging (SMS / WhatsApp)', () => {
 
   it('notifies through the channel the organization chose, and skips when off', async () => {
     await db.query(`DELETE FROM message_outbox WHERE organization_id = $1`, [orgA]);
-    const m = await messaging.notify(orgA, 'beneficiaryRequest', { to: '0553334444', toName: 'فاطمة', text: 'تم اعتماد طلبك رقم 5', params: ['فاطمة', '5', 'تم اعتماد طلبك'], dedupeKey: 'breq:x:approved' });
-    expect(m).toMatchObject({ channel: 'sms', status: 'queued', kind: 'beneficiaryRequest' });
-    expect(await messaging.notify(orgA, 'beneficiaryRequest', { to: '0553334444', text: 'مكرر', params: [], dedupeKey: 'breq:x:approved' })).toBeNull();
-    expect(await messaging.notify(orgB, 'beneficiaryRequest', { to: '0553334444', text: 'x', params: [] })).toBeNull();
+    const m = await messaging.notify(orgA, 'meetingInvite', { to: '0553334444', toName: 'فاطمة', text: 'تم اعتماد طلبك رقم 5', params: ['فاطمة', '5', 'تم اعتماد طلبك'], dedupeKey: 'breq:x:approved' });
+    expect(m).toMatchObject({ channel: 'sms', status: 'queued', kind: 'meetingInvite' });
+    expect(await messaging.notify(orgA, 'meetingInvite', { to: '0553334444', text: 'مكرر', params: [], dedupeKey: 'breq:x:approved' })).toBeNull();
+    expect(await messaging.notify(orgB, 'meetingInvite', { to: '0553334444', text: 'x', params: [] })).toBeNull();
 
     // واتساب بقالب معتمد
     await http.put('/api/messaging/settings').set(as(admin)).send({
       ...base, dailyLimit: 100, waEnabled: true, waPhoneNumberId: '123456789012345', waToken: WA_TOKEN,
       waGeneralTemplate: { name: 'general_notice', language: 'ar' },
-      events: { beneficiaryRequest: { channel: 'whatsapp', template: { name: 'request_status', language: 'ar' } } },
+      events: { meetingInvite: { channel: 'whatsapp', template: { name: 'request_status', language: 'ar' } } },
     }).expect(200);
     testSent.length = 0;
-    await messaging.notify(orgA, 'beneficiaryRequest', { to: '0553334444', text: 'نص', params: ['فاطمة', '6', 'أُعيد طلبك\nلاستكمال البيانات'] });
+    await messaging.notify(orgA, 'meetingInvite', { to: '0553334444', text: 'نص', params: ['فاطمة', '6', 'أُعيد طلبك\nلاستكمال البيانات'] });
     const manual = await http.post('/api/messaging/send').set(as(clerk)).send({ channel: 'whatsapp', to: '0553334444', body: 'موعد الاستلام غدًا' }).expect(201);
     expect(manual.body.template).toEqual({ name: 'general_notice', language: 'ar' });
     await messaging.processQueue();
@@ -188,7 +200,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
   });
 
   it('hides personal notice texts from the log', async () => {
-    const m = await messaging.notify(orgA, 'beneficiaryRequest', { to: '0554445555', text: 'نعتذر، لم يُقبل طلبك', params: ['x', '1', 'y'], sensitive: true });
+    const m = await messaging.notify(orgA, 'meetingInvite', { to: '0554445555', text: 'نعتذر، لم يُقبل طلبك', params: ['x', '1', 'y'], sensitive: true });
     const log = await http.get('/api/messaging/messages').set(as(admin)).expect(200);
     const row = log.body.items.find((i: { id: string }) => i.id === m!.id);
     expect(row.body).toBeNull();
@@ -207,7 +219,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       const src = c.body.sources.find((x: { code: string }) => x.code === 'beneficiaryRequest');
       expect(src.events.map((e: { code: string }) => e.code)).toEqual(expect.arrayContaining(['beneficiaryRequest.approved', 'beneficiaryRequest.stageEntered']));
       expect(src.placeholders).toContain('رقم الطلب');
-      expect(c.body.general).toEqual(['الاسم', 'اسم الجمعية']);
+      expect(c.body.general).toEqual(['الاسم', 'اسم الشركة']);
     });
 
     it('adds several templates, refusing unknown placeholders', async () => {
@@ -217,7 +229,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       expect(bad.body.message).toContain('{رقم الهوية}');
       await http.post('/api/messaging/templates').set(as(admin)).send({ name: 'ناقص', body: 'نص', waName: 'only_name' }).expect(400);
       tpl = (await http.post('/api/messaging/templates').set(as(admin))
-        .send({ name: 'اعتماد الطلب', body: '{اسم الجمعية}: {اسم المستفيد}، تم اعتماد طلبك رقم {رقم الطلب}' }).expect(201)).body.id;
+        .send({ name: 'اعتماد الطلب', body: '{اسم الشركة}: {اسم المستفيد}، تم اعتماد طلبك رقم {رقم الطلب}' }).expect(201)).body.id;
       waTpl = (await http.post('/api/messaging/templates').set(as(admin))
         .send({ name: 'تذكير عام', body: 'السلام عليكم {الاسم}، نذكركم بموعد الاستلام', waName: 'pickup_reminder', waLanguage: 'ar' }).expect(201)).body.id;
       const list = await http.get('/api/messaging/templates').set(as(admin)).expect(200);
@@ -231,9 +243,9 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       await http.post('/api/messaging/rules').set(as(admin)).send({ event: 'nope', templateId: tpl, channel: 'sms' }).expect(400);
       await http.post('/api/messaging/rules').set(as(admin)).send({ event: 'beneficiaryRequest.approved', templateId: tpl, channel: 'whatsapp' }).expect(400); // بلا قالب واتساب
       await http.post('/api/messaging/rules').set(as(admin)).send({ event: 'beneficiaryRequest.stageEntered', templateId: tpl, channel: 'sms' }).expect(400); // المرحلة مطلوبة
-      await http.post('/api/messaging/rules').set(as(otherAdmin)).send({ event: 'beneficiaryRequest.approved', templateId: tpl, channel: 'sms' }).expect(400); // نموذج جمعية أخرى
+      await http.post('/api/messaging/rules').set(as(otherAdmin)).send({ event: 'beneficiaryRequest.approved', templateId: tpl, channel: 'sms' }).expect(400); // نموذج شركة أخرى
       await http.post('/api/messaging/rules').set(as(admin))
-        .send({ event: 'beneficiaryRequest.stageEntered', stageId: '00000000-0000-4000-8000-000000000001', templateId: tpl, channel: 'sms' }).expect(400); // مرحلة ليست من مراحل الجمعية
+        .send({ event: 'beneficiaryRequest.stageEntered', stageId: '00000000-0000-4000-8000-000000000001', templateId: tpl, channel: 'sms' }).expect(400); // مرحلة ليست من مراحل الشركة
       const r = await http.post('/api/messaging/rules').set(as(admin)).send({ event: 'beneficiaryRequest.approved', templateId: tpl, channel: 'sms' }).expect(201);
       expect(r.body).toMatchObject({ eventName: 'اعتماد الطلب نهائيًا', templateName: 'اعتماد الطلب', channel: 'sms' });
       await http.delete(`/api/messaging/templates/${tpl}`).set(as(admin)).expect(400); // مستخدم في قاعدة
@@ -256,7 +268,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       const n = await rules.fire(orgA, 'beneficiaryRequest.approved', { to: '0556667777', toName: 'منى', vars: { 'اسم المستفيد': 'منى', 'رقم الطلب': '12' }, sensitive: true });
       expect(n).toBe(1);
       const [row] = await db.query(`SELECT body, sensitive FROM message_outbox WHERE to_phone = '966556667777'`);
-      expect(row).toMatchObject({ body: 'جمعية a: منى، تم اعتماد طلبك رقم 12', sensitive: true });
+      expect(row).toMatchObject({ body: 'شركة a: منى، تم اعتماد طلبك رقم 12', sensitive: true });
       expect(await rules.fire(orgA, 'beneficiaryRequest.rejected', { to: '0556667777', vars: {} })).toBeNull();
       expect(await rules.fire(orgB, 'beneficiaryRequest.approved', { to: '0556667777', vars: {} })).toBeNull();
       // قاعدة نموذجها موقوف لا تمنع الإشعار الافتراضي
@@ -274,7 +286,7 @@ describe('Org messaging (SMS / WhatsApp)', () => {
       expect(m.body.template).toEqual({ name: 'pickup_reminder', language: 'ar' });
       const [logged] = await db.query('SELECT body FROM message_outbox WHERE id = $1', [m.body.id]);
       expect(logged.body).toBe('السلام عليكم خالد، نذكركم بموعد الاستلام'); // السجل يحفظ النص المرسل فعلًا
-      // نموذج جمعية أخرى مرفوض
+      // نموذج شركة أخرى مرفوض
       await http.post('/api/messaging/send').set(as(otherAdmin)).send({ channel: 'sms', to: '0558889999', body: 'نص', templateId: waTpl }).expect(400);
       await messaging.processQueue();
       expect(testSent.find((t) => t.to === '966558889999')?.template).toEqual({ name: 'pickup_reminder', language: 'ar', params: ['خالد'] });

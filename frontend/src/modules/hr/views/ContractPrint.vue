@@ -46,7 +46,7 @@ const print = () => window.print();
       <div class="no-print">
         <p v-if="c.template.mismatch" class="alert alert-error">هذا النموذج مخصص لـ«{{ c.template.kindLabel }}»، والموظف {{ c.employee.employmentKind === 'contractor' ? 'متعاون' : 'موظف نظامي' }}. تأكد أنه النموذج المناسب.</p>
         <p v-if="c.missing.length" class="alert" style="background: #fffbeb; color: #92400e; border: 1px solid #fde68a">
-          بيانات ناقصة ستظهر نقاطًا في العقد: {{ c.missing.join('، ') }}. أكملها من ملف الموظف أو من هوية الجمعية أو من إعداد النموذج.
+          بيانات ناقصة ستظهر نقاطًا في العقد: {{ c.missing.join('، ') }}. أكملها من ملف الموظف أو من هوية الشركة أو من إعداد النموذج.
         </p>
       </div>
       <article class="ess-letter ct-print">

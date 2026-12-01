@@ -275,7 +275,7 @@ export class AccountingSeed {
     await approve(waiting.id);
 
     const done = await this.vouchers.create(admin, 'payment', {
-      ...base, partyName: 'شركة الإعمار للخدمات', amount: 2300, purpose: 'صيانة مكيفات مقر الجمعية', method: 'transfer',
+      ...base, partyName: 'شركة الإعمار للخدمات', amount: 2300, purpose: 'صيانة مكيفات مقر الشركة', method: 'transfer',
       methodRef: 'TRF-DEMO-2202', cashAccountId: bank.id, counterAccountId: await code('4120300101'),
     });
     await approve(done.id);

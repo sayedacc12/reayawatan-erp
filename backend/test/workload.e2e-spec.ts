@@ -11,7 +11,7 @@ import { configureApp } from '../src/main';
 /**
  * ملف عمل المستخدم: المؤشرات التي يملكها، والمهام التي تنتظره، وطلباته المفتوحة في كل الأنظمة.
  * يراه صاحبه في لوحته، ويراه في شاشة المستخدمين من يملك عرض المستخدمين، مع إخفاء تفاصيل الأنظمة
- * التي لا يملك فيها صلاحية، وإخفاء عناوين المهام السرية، وعزل كامل بين الجمعيات.
+ * التي لا يملك فيها صلاحية، وإخفاء عناوين المهام السرية، وعزل كامل بين الشركات.
  */
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
 const day = (n: number) => new Date(Date.now() + 3 * 3600000 + n * 86400000).toISOString().slice(0, 10);
@@ -44,7 +44,7 @@ describe('User workload (KPIs, tasks, open requests)', () => {
     await app.init();
     http = request(app.getHttpServer());
     const platform = await login('admin', 'Platform123');
-    for (const [name, slug, email] of [['جمعية النور', 'nour', 'ceo@nour.org'], ['جمعية الفجر', 'fajr', 'ceo@fajr.org']]) {
+    for (const [name, slug, email] of [['شركة النور', 'nour', 'ceo@nour.org'], ['شركة الفجر', 'fajr', 'ceo@fajr.org']]) {
       await http.post('/api/platform/organizations').set(as(platform)).send({ name, slug, adminFullName: 'المدير التنفيذي', adminEmail: email, adminPassword: 'Admin12345' }).expect(201);
     }
     tk.admin = await login('ceo@nour.org', 'Admin12345', 'nour');

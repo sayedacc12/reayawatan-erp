@@ -5,7 +5,7 @@ import { useToast } from '../../../stores/toast';
 import { fmtDate } from '../lib';
 
 /**
- * نماذج العقود: نموذجان جاهزان (عقد العمل الموحد على هيكل منصة قوى، وعقد المتعاون)، وتستطيع الجمعية تعديل بنودهما
+ * نماذج العقود: نموذجان جاهزان (عقد العمل الموحد على هيكل منصة قوى، وعقد المتعاون)، وتستطيع الشركة تعديل بنودهما
  * وإضافة بنود ونماذج جديدة. المتغيرات مثل {{اسم الموظف}} تُعبّأ من ملف الموظف عند طباعة العقد.
  */
 interface Clause { id?: string; title: string; body: string }
@@ -156,7 +156,7 @@ async function restore() {
       </div>
       <button class="btn hr-glow" @click="openNew">+ نموذج جديد</button>
     </div>
-    <p class="hr-mini">العقد الموثّق في منصة قوى هو المرجع النظامي، وهذه نسخة الجمعية للتوقيع والحفظ في ملف الموظف. يُنصح بمراجعة أي بند تضيفه مع المستشار القانوني.</p>
+    <p class="hr-mini">العقد الموثّق في منصة قوى هو المرجع النظامي، وهذه نسخة الشركة للتوقيع والحفظ في ملف الموظف. يُنصح بمراجعة أي بند تضيفه مع المستشار القانوني.</p>
 
     <div v-if="data" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 14px">
       <article v-for="t in data.templates" :key="t.id" class="card pm-panel" :style="{ margin: 0, minWidth: 0, opacity: t.isActive ? 1 : 0.6 }">
@@ -193,7 +193,7 @@ async function restore() {
         </div>
         <label class="field"><span>وصف مختصر</span><input v-model="form.description" class="input" maxlength="500" placeholder="متى يُستخدم هذا النموذج" /></label>
         <div class="pm-grid2">
-          <label class="field"><span>يوقّع عن الجمعية</span><input v-model="form.signatoryName" class="input" maxlength="200" placeholder="الاسم" /></label>
+          <label class="field"><span>يوقّع عن الشركة</span><input v-model="form.signatoryName" class="input" maxlength="200" placeholder="الاسم" /></label>
           <label class="field"><span>صفته</span><input v-model="form.signatoryTitle" class="input" maxlength="200" placeholder="مثل: المدير التنفيذي" /></label>
         </div>
         <div class="pm-grid2">

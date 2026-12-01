@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
  * تشفير أسرار مزودي الرسائل (AES-256-GCM) قبل حفظها.
  * المفتاح يُشتق من ZATCA_KEY_SECRET الموجود على السيرفر (مفتاح خزنة ثابت لا يُغيَّر)، وإلا من JWT_SECRET،
  * مع تسمية مستقلة فلا يتطابق مع مفتاح خزنة الفوترة. فلا يلزم متغير جديد في ملف .env.
- * التشفير مربوط بالجمعية: لا يصلح سر جمعية إن نُقل إلى صف جمعية أخرى.
+ * التشفير مربوط بالشركة: لا يصلح سر شركة إن نُقل إلى صف شركة أخرى.
  */
 function vaultKey() {
   const base = process.env.ZATCA_KEY_SECRET || process.env.JWT_SECRET;

@@ -206,7 +206,7 @@ export class DocumentsService implements OnModuleInit {
         await this.assertCreditLimits(em, ref, calc, id);
         await this.assertCreditRoom(em, ref, toH(calc.total));
       }
-      // شروط الدفع: من الفاتورة، ثم ملف العميل، ثم إعدادات الجمعية. الإشعار الدائن لا استحقاق له، والمدين يتبع فاتورته
+      // شروط الدفع: من الفاتورة، ثم ملف العميل، ثم إعدادات الشركة. الإشعار الدائن لا استحقاق له، والمدين يتبع فاتورته
       const terms = this.terms(s, dto, customer, ref);
       // موظف المبيعات: المختار، وإلا موظف الفاتورة الأصلية أو العميل أو من أنشأها. التعديل بلا اختيار يبقيه كما هو
       const keepSp = !!id && dto.salespersonId === undefined;
@@ -371,7 +371,7 @@ export class DocumentsService implements OnModuleInit {
           ? `التسجيل في الضريبة ينفذ في ${s.vatEffectiveFrom}، ولا تُحصّل ضريبة قبله. أعد المستند للمسودة وأعد حفظه كفاتورة عادية، أو أصدره بتاريخ ${s.vatEffectiveFrom} أو بعده`
           : 'الشركة غير مسجلة في الضريبة الآن، فأعد المستند للمسودة وأعد حفظه كفاتورة عادية');
       }
-      if (mode !== 'unregistered' && d.docType === 'nontax') throw new ConflictException('الجمعية مسجلة في الضريبة في تاريخ الإصدار، فأعد المستند للمسودة وأعد حفظه كفاتورة ضريبية');
+      if (mode !== 'unregistered' && d.docType === 'nontax') throw new ConflictException('الشركة مسجلة في الضريبة في تاريخ الإصدار، فأعد المستند للمسودة وأعد حفظه كفاتورة ضريبية');
     }
     let ref: BlDocument | null = null;
     if (d.refId) {

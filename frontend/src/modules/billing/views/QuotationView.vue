@@ -85,7 +85,7 @@ const waText = computed(() => q.value && [`السلام عليكم ${q.value.cus
       <section class="card bl-invoice">
         <div class="bl-band">
           <div class="bl-brand">
-            <img v-if="brand?.logoUrl" :src="brand.logoUrl" alt="شعار الجمعية" class="bl-logo" />
+            <img v-if="brand?.logoUrl" :src="brand.logoUrl" alt="شعار الشركة" class="bl-logo" />
             <div><b>{{ q.seller?.name }}</b><small v-if="q.seller?.nameEn || brand?.englishName" dir="ltr">{{ q.seller?.nameEn || brand?.englishName }}</small></div>
           </div>
           <div class="bl-doc-title"><h2>عرض سعر</h2><small dir="ltr">Quotation</small><p class="pc-code">{{ q.code }}</p></div>
@@ -138,7 +138,7 @@ const waText = computed(() => q.value && [`السلام عليكم ${q.value.cus
           </div>
         </div>
         <p v-if="q.terms" class="pm-muted" style="white-space: pre-line; font-size: .8rem; margin-top: 12px">{{ q.terms }}</p>
-        <footer class="bl-print-foot"><span>هذا عرض سعر وليس فاتورة ضريبية.</span><span>أُعدّ عبر منصة سنابل</span></footer>
+        <footer class="bl-print-foot"><span>هذا عرض سعر وليس فاتورة ضريبية.</span></footer>
       </section>
       <div style="display: grid; gap: 16px; align-content: start" class="pc-noprint">
         <section class="card pm-panel">

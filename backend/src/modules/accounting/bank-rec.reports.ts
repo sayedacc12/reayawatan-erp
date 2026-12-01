@@ -74,7 +74,7 @@ export class BankRecReports implements OnModuleInit {
             ],
             notes: [
               `أعدّها: ${r.preparedByName}${r.submittedByName ? ` · رفعها للاعتماد: ${r.submittedByName}` : ''}`,
-              r.approvedByName ? `اعتمدها: ${r.approvedByName} في ${new Date(r.approvedAt!).toISOString().slice(0, 10)}${r.selfApproved ? ' (اعتمدها من أعدّها أو عدّل بنودها، وفق إعداد الجمعية)' : ''}` : 'لم تُعتمد بعد',
+              r.approvedByName ? `اعتمدها: ${r.approvedByName} في ${new Date(r.approvedAt!).toISOString().slice(0, 10)}${r.selfApproved ? ' (اعتمدها من أعدّها أو عدّل بنودها، وفق إعداد الشركة)' : ''}` : 'لم تُعتمد بعد',
               'التسوية البنكية لا تُنشئ قيودًا محاسبية؛ البنود المعلقة تُرحَّل كبنود إلى تسوية الشهر التالي.',
               'التوقيع: المعد ____________    المعتمد ____________',
             ],

@@ -11,7 +11,7 @@ const money = (name: string, nullable = false) => ({
 
 /** حالة التسوية: مسودة، قيد الاعتماد، معادة للتعديل، معتمدة ومقفلة */
 export type BankRecStatus = 'draft' | 'pending' | 'returned' | 'approved';
-/** جهة البند: كشف البنك أو دفاتر الجمعية */
+/** جهة البند: كشف البنك أو دفاتر الشركة */
 export type BankRecSide = 'bank' | 'book';
 /**
  * مصدر البند:
@@ -36,7 +36,7 @@ export const BANK_REC_CATEGORIES = {
 } as const;
 export type BankRecCategory = keyof typeof BANK_REC_CATEGORIES;
 
-/** إعدادات التسويات البنكية لكل جمعية (في acc_settings.bank_rec_config) */
+/** إعدادات التسويات البنكية لكل شركة (في acc_settings.bank_rec_config) */
 export interface BankRecConfig {
   /** فرق الأيام المسموح في المطابقة الآلية بالمبلغ والتاريخ */
   matchDays?: number;

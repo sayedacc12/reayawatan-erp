@@ -71,7 +71,7 @@ describe('HR employee import from Excel', () => {
     await app.init();
     http = request(app.getHttpServer());
     const platform = await login('admin', 'Platform123');
-    for (const [name, slug] of [['جمعية البر', 'albir'], ['جمعية أخرى', 'other']]) {
+    for (const [name, slug] of [['شركة البر', 'albir'], ['شركة أخرى', 'other']]) {
       await http.post('/api/platform/organizations').set(as(platform)).send({
         name, slug, adminFullName: 'مدير النظام', adminEmail: `admin@${slug}.org`, adminPassword: 'Admin12345',
       }).expect(201);
@@ -149,7 +149,7 @@ describe('HR employee import from Excel', () => {
     expect(check.employees[1]).toMatchObject({ fullName: 'ماجد أحمد القادري', kind: 'متعاون (متطوع بلا أجر)', linkedUser: { fullName: 'ماجد', email: 'majed@albir.org' } });
     // المتعاون بلا أجر مكتوب يُنبَّه عليه حتى لا يكون الأجر منسيًا
     expect(check.warnings.filter((w: { messages: string[] }) => w.messages.join(' ').includes('متطوعًا بلا أجر'))).toHaveLength(2);
-    // حساب مدير النظام لا يُربط بالبريد الذي يكتبه الموظف، ولا حساب جمعية أخرى
+    // حساب مدير النظام لا يُربط بالبريد الذي يكتبه الموظف، ولا حساب شركة أخرى
     expect(check.employees[0].linkedUser).toBeNull();
     expect(check.employees[2].linkedUser).toBeNull();
     expect((await http.get(`${H}/employees`).set(as(tk.admin)).expect(200)).body).toHaveLength(0);

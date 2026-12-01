@@ -11,7 +11,7 @@ import { configureApp } from '../src/main';
 /**
  * أرشيف مستندات الموظف وصورته: الأنواع المرنة (إضافة وإيقاف ومنع حذف نوع له مستندات)، الرفع بتاريخ انتهاء
  * إلزامي لما له انتهاء، الاستبدال للنوع الواحد والتعدد للشهادات، الحذف بسبب مع بقاء السجل، تنزيل الملف،
- * تحديث انتهاء الهوية في ملف الموظف، تنبيهات الانتهاء في اللوحة والجرس، وصلاحيات الصورة وعزل الجمعيات.
+ * تحديث انتهاء الهوية في ملف الموظف، تنبيهات الانتهاء في اللوحة والجرس، وصلاحيات الصورة وعزل الشركات.
  */
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
 const H = '/api/hr';
@@ -56,7 +56,7 @@ describe('HR employee archive and photo', () => {
     http = request(app.getHttpServer());
     const platform = await login('admin', 'Platform123');
     for (const slug of ['nour', 'amal']) {
-      await http.post('/api/platform/organizations').set(as(platform)).send({ name: `جمعية ${slug}`, slug, adminFullName: 'المدير', adminEmail: `ceo@${slug}.org`, adminPassword: 'Admin12345' }).expect(201);
+      await http.post('/api/platform/organizations').set(as(platform)).send({ name: `شركة ${slug}`, slug, adminFullName: 'المدير', adminEmail: `ceo@${slug}.org`, adminPassword: 'Admin12345' }).expect(201);
     }
     tk.admin = await login('ceo@nour.org', 'Admin12345', 'nour');
     tk.other = await login('ceo@amal.org', 'Admin12345', 'amal');
@@ -219,7 +219,7 @@ describe('HR employee archive and photo', () => {
     await http.post(`${H}/employees/${ids.emp}/documents/${doc.id}/remove`).set(as(tk.other)).send({ reason: 'سبب الحذف' }).expect(404);
     await http.post(`${H}/employees/${ids.emp}/photo`).set(as(tk.other)).attach('file', PNG, 'me.png').expect(404);
     await http.delete(`${H}/employees/${ids.emp}/photo`).set(as(tk.other)).expect(404);
-    // أنواع الجمعية الأخرى مستقلة
+    // أنواع الشركة الأخرى مستقلة
     expect((await http.get(`${H}/document-types`).set(as(tk.other)).expect(200)).body.some((t: Type) => t.name === 'شهادة الصحة')).toBe(false);
     expect(typeIn(await archive(), 'national_id').documents).toHaveLength(1);
   });

@@ -10,14 +10,10 @@ export type Channel = (typeof CHANNELS)[number];
 export const MESSAGE_STATUSES = ['queued', 'sending', 'sent', 'failed', 'skipped'] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 
-/** الإشعارات التي يرسلها النظام تلقائيًا، وتختار الجمعية لكل منها: موقوف أو رسالة نصية أو واتساب */
+/** الإشعارات التي يرسلها النظام تلقائيًا، وتختار الشركة لكل منها: موقوف أو رسالة نصية أو واتساب */
 export const MESSAGING_EVENTS = {
-  beneficiaryRequest: {
-    name: 'حالة طلب المستفيد (اعتماد أو رفض أو إعادة لاستكمال البيانات)',
-    /** متغيرات قالب واتساب بالترتيب: {{1}} {{2}} {{3}} */
-    params: ['اسم المستفيد', 'رقم الطلب', 'الحالة'],
-  },
   meetingInvite: {
+    /** متغيرات قالب واتساب بالترتيب: {{1}} {{2}} {{3}} */
     name: 'دعوات الاجتماعات وتغيير موعدها أو إلغاؤها',
     params: ['اسم المدعو', 'عنوان الاجتماع', 'الموعد أو التغيير'],
   },
@@ -39,7 +35,7 @@ export interface WaTemplate { name: string; language: string }
 export interface EventSetting { channel: EventChannel; template: WaTemplate | null }
 
 /**
- * إعدادات الرسائل النصية والواتساب لكل جمعية (صف واحد). الجمعية تربط حسابها الخاص لدى المزود وتدفع تكلفته.
+ * إعدادات الرسائل النصية والواتساب لكل شركة (صف واحد). الشركة تربط حسابها الخاص لدى المزود وتدفع تكلفته.
  * الأسرار (مفتاح المزود ورمز واتساب) تُحفظ مشفرة في *_secret ولا تُعاد للواجهة أبدًا، ويظهر منها آخر 4 خانات فقط.
  */
 @Entity('org_messaging_settings')
@@ -105,8 +101,8 @@ export class OrgMessagingSettings {
 }
 
 /**
- * صندوق الرسائل الصادرة (نصية وواتساب) لكل جمعية: كل رسالة تُحفظ أولًا ثم يرسلها العامل مع إعادة المحاولة.
- * هو نفسه سجل الرسائل الذي تراه الجمعية: لمن، والنص، والحالة، وعدد الرسائل المحتسبة.
+ * صندوق الرسائل الصادرة (نصية وواتساب) لكل شركة: كل رسالة تُحفظ أولًا ثم يرسلها العامل مع إعادة المحاولة.
+ * هو نفسه سجل الرسائل الذي تراه الشركة: لمن، والنص، والحالة، وعدد الرسائل المحتسبة.
  */
 @Entity('message_outbox')
 @Index('IDX_message_outbox_due', ['status', 'nextAttemptAt'])
@@ -140,7 +136,7 @@ export class OutboundMessage {
   @Column({ type: 'jsonb', nullable: true })
   template!: (WaTemplate & { params: string[] }) | null;
 
-  /** نوع الرسالة: test, manual, beneficiaryRequest ... */
+  /** نوع الرسالة: test, manual, meetingInvite ... */
   @Column({ type: 'varchar', length: 40 })
   kind!: string;
 
@@ -185,7 +181,7 @@ export class OutboundMessage {
 }
 
 /**
- * نموذج رسالة تكتبه الجمعية: نص فيه خانات تُملأ تلقائيًا مثل {اسم المستفيد}.
+ * نموذج رسالة تكتبه الشركة: نص فيه خانات تُملأ تلقائيًا مثل {الاسم}.
  * للواتساب يُربط النموذج بقالب معتمد من Meta، ومتغيراته {{1}} {{2}} ... هي الخانات بترتيب ظهورها في النص.
  */
 @Entity('message_templates')
@@ -233,7 +229,7 @@ export class MessageRule {
   @Column({ name: 'organization_id', type: 'uuid' })
   organizationId!: string;
 
-  /** رمز الحدث، مثل beneficiaryRequest.approved */
+  /** رمز الحدث، مثل meetingInvite */
   @Column({ type: 'varchar', length: 60 })
   event!: string;
 

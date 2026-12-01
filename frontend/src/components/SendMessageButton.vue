@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * زر «إرسال رسالة» في ملفات الأشخاص: رسالة نصية أو واتساب من حساب الجمعية لدى المزود.
- * يظهر لمن يملك صلاحية الإرسال وعند وجود رقم جوال. تكلفة الرسالة على حساب الجمعية.
+ * زر «إرسال رسالة» في ملفات الأشخاص: رسالة نصية أو واتساب من حساب الشركة لدى المزود.
+ * يظهر لمن يملك صلاحية الإرسال وعند وجود رقم جوال. تكلفة الرسالة على حساب الشركة.
  */
 import { computed, ref } from 'vue';
 import { api } from '../api';
@@ -25,7 +25,7 @@ const fixedWa = computed(() => channel.value === 'whatsapp' && !!picked.value?.h
 const waBlocked = computed(() => channel.value === 'whatsapp' && !fixedWa.value && !status.value?.waGeneral);
 function pick() {
   if (!picked.value) return;
-  body.value = picked.value.body.replace(/\{\s*الاسم\s*\}/g, props.name ?? '').replace(/\{\s*اسم الجمعية\s*\}/g, orgName.value);
+  body.value = picked.value.body.replace(/\{\s*الاسم\s*\}/g, props.name ?? '').replace(/\{\s*اسم الشركة\s*\}/g, orgName.value);
 }
 const channel = ref<'sms' | 'whatsapp'>('sms');
 const body = ref('');
@@ -85,7 +85,7 @@ async function send() {
         <p class="muted small" dir="ltr" style="text-align: right">{{ phone }}</p>
         <div v-if="error" class="alert alert-error">{{ error }}</div>
         <div v-if="status && !status.sms && !status.whatsapp" class="alert alert-error">
-          لم تُضبط الرسائل في الجمعية بعد. يضبطها مدير النظام من «الإعدادات ← الرسائل النصية والواتساب».
+          لم تُضبط الرسائل في الشركة بعد. يضبطها مدير النظام من «الإعدادات ← الرسائل النصية والواتساب».
         </div>
         <template v-else-if="status">
           <div class="field" style="flex-direction: row; gap: 20px">
@@ -102,10 +102,10 @@ async function send() {
           <div class="field">
             <label>نص الرسالة</label>
             <textarea v-model="body" class="input" rows="5" maxlength="1000" required :readonly="fixedWa" />
-            <small v-if="channel === 'sms'" class="muted">{{ [...body].length }} حرفًا · تُحتسب {{ segments }} {{ segments > 2 ? 'رسائل' : 'رسالة' }} من رصيد الجمعية</small>
+            <small v-if="channel === 'sms'" class="muted">{{ [...body].length }} حرفًا · تُحتسب {{ segments }} {{ segments > 2 ? 'رسائل' : 'رسالة' }} من رصيد الشركة</small>
             <small v-else-if="fixedWa" class="muted">يُرسل بقالب واتساب المعتمد لهذا النموذج، فلا يمكن تعديل نصه هنا.</small>
             <small v-else-if="waBlocked" class="muted warn">لإرسال نص حر بالواتساب يلزم «القالب العام» في الإعدادات، أو اختر نموذجًا مربوطًا بقالب واتساب.</small>
-            <small v-else class="muted">تُرسل داخل القالب العام المعتمد للجمعية في واتساب.</small>
+            <small v-else class="muted">تُرسل داخل القالب العام المعتمد للشركة في واتساب.</small>
           </div>
           <div class="modal-actions">
             <button class="btn btn-primary" :disabled="sending || !body.trim() || waBlocked">إرسال</button>

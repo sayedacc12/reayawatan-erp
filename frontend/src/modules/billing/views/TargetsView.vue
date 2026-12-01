@@ -37,7 +37,7 @@ function startEdit() {
   draft.value = staff.map((p: any) => ({ userId: p.userId, name: p.name, sales: [...p.sales], collection: [...p.collection] }));
   const staffSales = t.value.org.sales.map((_: number, i: number) => sum(staff.map((p: any) => p.sales[i])));
   orgOwn.value = t.value.org.sales.some((v: number, i: number) => h(v) !== h(staffSales[i]));
-  draft.value.unshift({ userId: null, name: 'الجمعية كلها', sales: [...t.value.org.sales], collection: [...t.value.org.collection] });
+  draft.value.unshift({ userId: null, name: 'الشركة كلها', sales: [...t.value.org.sales], collection: [...t.value.org.collection] });
   editing.value = true;
 }
 const candidates = computed(() => (t.value?.users ?? []).filter((u: any) => !draft.value.some((d) => d.userId === u.id)));
@@ -84,7 +84,7 @@ const budgetMax = computed(() => Math.max(1, ...(t.value?.budget?.sales?.planned
     <div class="page-head">
       <div>
         <h1>مستهدفات المبيعات والتحصيل</h1>
-        <p class="muted">مستهدف شهري لكل موظف مبيعات وللجمعية، يُقارن بالفعلي: المبيعات صافي الفواتير قبل الضريبة حسب موظف المبيعات وشهر الإصدار، والتحصيل سندات القبض المعتمدة. ويُقارن مستهدف الجمعية بإيرادات المبيعات في الموازنة المعتمدة.</p>
+        <p class="muted">مستهدف شهري لكل موظف مبيعات وللشركة، يُقارن بالفعلي: المبيعات صافي الفواتير قبل الضريبة حسب موظف المبيعات وشهر الإصدار، والتحصيل سندات القبض المعتمدة. ويُقارن مستهدف الشركة بإيرادات المبيعات في الموازنة المعتمدة.</p>
       </div>
       <div class="pc-inline">
         <select v-model.number="year" class="input" style="width: auto"><option v-for="y in [thisYear - 1, thisYear, thisYear + 1]" :key="y" :value="y">{{ y }}</option></select>
@@ -159,7 +159,7 @@ const budgetMax = computed(() => Math.max(1, ...(t.value?.budget?.sales?.planned
 
     <section v-else class="card pm-panel">
       <p class="pm-muted" style="font-size: .84rem; margin-top: 0">اكتب المستهدف الشهري لكل موظف (قبل الضريبة). اضغط «توزيع» لتوزيع مبلغ سنوي على الأشهر بالتساوي. الحفظ يستبدل مستهدفات السنة كلها ويُسجل في سجل الإعدادات.</p>
-      <label class="pc-inline" style="margin-bottom: 8px"><input v-model="orgOwn" type="checkbox" /> مستهدف مستقل للجمعية كلها (وإلا فهو مجموع مستهدفات الموظفين)</label>
+      <label class="pc-inline" style="margin-bottom: 8px"><input v-model="orgOwn" type="checkbox" /> مستهدف مستقل للشركة كلها (وإلا فهو مجموع مستهدفات الموظفين)</label>
       <div class="table-wrap">
         <table class="bl-lines bl-tgt">
           <thead><tr><th>الموظف</th><th /><th v-for="m in t.months" :key="m">{{ m }}</th><th>السنة</th></tr></thead>

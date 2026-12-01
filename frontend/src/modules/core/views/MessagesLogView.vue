@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** سجل الرسائل النصية والواتساب للجمعية: لمن أُرسلت، ونصها، وحالتها، وعدد الرسائل المحتسبة من الرصيد */
+/** سجل الرسائل النصية والواتساب للشركة: لمن أُرسلت، ونصها، وحالتها، وعدد الرسائل المحتسبة من الرصيد */
 import { onMounted, reactive, ref, watch } from 'vue';
 import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
@@ -21,7 +21,7 @@ const STATUS: Record<Row['status'], [string, string]> = {
   queued: ['في الانتظار', 'st-wait'], sending: ['قيد الإرسال', 'st-wait'], sent: ['أُرسلت', 'badge-success'],
   failed: ['لم تُرسل', 'st-fail'], skipped: ['لم تُرسل (الإعدادات)', 'badge-muted'],
 };
-const KIND: Record<string, string> = { manual: 'يدوية', test: 'تجريبية', beneficiaryRequest: 'حالة طلب مستفيد' };
+const KIND: Record<string, string> = { manual: 'يدوية', test: 'تجريبية', meetingInvite: 'دعوة اجتماع', meetingReminder: 'تذكير باجتماع', minutesSign: 'توقيع محضر' };
 
 async function load() {
   loadError.value = '';

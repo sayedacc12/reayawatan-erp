@@ -240,7 +240,7 @@ describe('Payroll', () => {
     await http.post(`${H}/expense-profiles`).set(as(clerk)).send(program).expect(403);
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, accounts: accounts({ basic: '2140100101' }) }).expect(400);
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, accounts: [{ code: 'nothing', accountId: acc['4410100101'] }] }).expect(400);
-    // الحساب التحليلي يُقرأ من النظام المالي للجمعية نفسها: الحساب الرئيسي أو غير الموجود يُرفض
+    // الحساب التحليلي يُقرأ من النظام المالي للشركة نفسها: الحساب الرئيسي أو غير الموجود يُرفض
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, analyticAccountId: acc.CC }).expect(400);
     await http.post(`${H}/expense-profiles`).set(as(admin)).send({ ...program, analyticAccountId: '6f1c2b8e-4d3a-4b7f-9a21-0c5e7d9f1a23' }).expect(400);
     const after = (await http.post(`${H}/expense-profiles`).set(as(admin)).send(program).expect(201)).body as { id: string; name: string }[];

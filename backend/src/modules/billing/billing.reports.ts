@@ -243,7 +243,7 @@ export class BillingReports implements OnModuleInit {
         },
       },
       {
-        ...base, code: 'billing.targets', category: 'المستهدفات والموازنة', title: 'المستهدف مقابل الفعلي', description: 'مستهدفات المبيعات والتحصيل لكل موظف وللجمعية حتى الشهر المختار ونسبة الإنجاز',
+        ...base, code: 'billing.targets', category: 'المستهدفات والموازنة', title: 'المستهدف مقابل الفعلي', description: 'مستهدفات المبيعات والتحصيل لكل موظف وللشركة حتى الشهر المختار ونسبة الإنجاز',
         filters: [{ key: 'year', label: 'السنة', type: 'year', default: 'currentYear', required: true }],
         columns: [
           { key: 'name', label: 'الموظف' }, { key: 'salesTarget', label: 'مستهدف المبيعات', type: 'money', total: true }, { key: 'sales', label: 'المبيعات', type: 'money', total: true },
@@ -253,7 +253,7 @@ export class BillingReports implements OnModuleInit {
         run: async (u, f) => {
           const t = await this.targets.get(org(u), Number(f.year) || new Date().getFullYear());
           const row = (p: typeof t.org, strong = false) => ({ name: p.name, ...p.toDate, _style: strong ? 'strong' as const : undefined });
-          return { rows: t.people.map((p) => row(p)), notes: [`حتى نهاية الشهر ${t.upTo} من ${t.year}. الجمعية كلها: المبيعات ${t.org.toDate.sales} من ${t.org.toDate.salesTarget}، والتحصيل ${t.org.toDate.collection} من ${t.org.toDate.collectionTarget}.`] };
+          return { rows: t.people.map((p) => row(p)), notes: [`حتى نهاية الشهر ${t.upTo} من ${t.year}. الشركة كلها: المبيعات ${t.org.toDate.sales} من ${t.org.toDate.salesTarget}، والتحصيل ${t.org.toDate.collection} من ${t.org.toDate.collectionTarget}.`] };
         },
       },
       {

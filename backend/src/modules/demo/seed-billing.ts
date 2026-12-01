@@ -144,7 +144,7 @@ export class BillingSeed {
     // 7) عروض أسعار: عرض مرسل بانتظار رد العميل، وعرض مقبول حُوّل لمسودة فاتورة
     const q1 = await this.quotes.create(clerk, { customerId: amal.id, notes: 'دورة متقدمة في إدارة المتطوعين', lines: [{ itemId: training.id, qty: 20, unitPrice: 450 }] });
     await this.quotes.setStatus(clerk, q1.id, { status: 'sent' });
-    const q2 = await this.quotes.create(clerk, { buyerName: 'جمعية الخير الأهلية', docType: 'simplified', lines: [{ itemId: hall.id, qty: 2, unitPrice: 3000 }] });
+    const q2 = await this.quotes.create(clerk, { buyerName: 'شركة الخير الأهلية', docType: 'simplified', lines: [{ itemId: hall.id, qty: 2, unitPrice: 3000 }] });
     await this.quotes.setStatus(clerk, q2.id, { status: 'sent' });
     await this.quotes.setStatus(clerk, q2.id, { status: 'accepted' });
     await this.quotes.convert(clerk, q2.id);

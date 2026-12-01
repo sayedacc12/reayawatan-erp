@@ -169,7 +169,7 @@ export class BillingCore {
   }
 
   /** حساب تحليلي (مركز تكلفة) فرعي نشط */
-  /** موظف المبيعات: مستخدم نشط في الجمعية نفسها */
+  /** موظف المبيعات: مستخدم نشط في الشركة نفسها */
   async salesperson(org: string, id: string | null | undefined, em: EntityManager = this.db.manager) {
     if (!id) return null;
     const [u] = await em.query('SELECT id, full_name AS "fullName" FROM users WHERE organization_id = $1 AND id = $2 AND is_active', [org, id]);

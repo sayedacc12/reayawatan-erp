@@ -166,11 +166,11 @@ describe('Accounting', () => {
     await http.post(`${A}/voucher/${ids.receipt}/request`).set(as(checker)).send({ kind: 'amend', reason: 'خطأ في اسم المتبرع' }).expect(403);
     const asked = (await http.post(`${A}/voucher/${ids.receipt}/request`).set(as(admin)).send({ kind: 'amend', reason: 'خطأ في اسم المتبرع' }).expect(201)).body;
     expect(asked).toMatchObject({ status: 'approved', request: { kind: 'amend' } });
-    // صاحب الطلب لا يعتمده، وجمعية أخرى لا ترى السند
+    // صاحب الطلب لا يعتمده، وشركة أخرى لا ترى السند
     await http.post(`${A}/voucher/${ids.receipt}/request/decide`).set(as(admin)).send({ decision: 'approve' }).expect(403);
     const platform = await login('admin', 'Platform123');
     await http.post('/api/platform/organizations').set(as(platform)).send({
-      name: 'جمعية التعديل', slug: 'amend-other', adminFullName: 'مدير آخر', adminEmail: 'amend-other@test.org', adminPassword: 'Admin12345',
+      name: 'شركة التعديل', slug: 'amend-other', adminFullName: 'مدير آخر', adminEmail: 'amend-other@test.org', adminPassword: 'Admin12345',
     }).expect(201);
     const other = await login('amend-other@test.org', 'Admin12345', 'amend-other');
     await http.post(`${A}/voucher/${ids.receipt}/request/decide`).set(as(other)).send({ decision: 'approve' }).expect(404);
@@ -244,7 +244,7 @@ describe('Accounting', () => {
       await http.post(`${A}/entries/${e}/unpost`).set(as(admin)).expect(409);
       await http.post(`${A}/entries/${e}/cancel`).set(as(admin)).send({ reason: 'تجربة' }).expect(409);
     }
-    // جمعية أخرى لا ترى القيدين
+    // شركة أخرى لا ترى القيدين
     const other = await login('amend-other@test.org', 'Admin12345', 'amend-other');
     await http.get(`${A}/entries/${c.reversalEntryId}`).set(as(other)).expect(404);
   });
@@ -324,7 +324,7 @@ describe('Accounting', () => {
     // مؤسسة أخرى لا ترى السند ولا مرفقاته
     const platform = await login('admin', 'Platform123');
     await http.post('/api/platform/organizations').set(as(platform)).send({
-      name: 'جمعية أخرى', slug: 'other-acc', adminFullName: 'مدير آخر', adminEmail: 'other-acc@test.org', adminPassword: 'Admin12345',
+      name: 'شركة أخرى', slug: 'other-acc', adminFullName: 'مدير آخر', adminEmail: 'other-acc@test.org', adminPassword: 'Admin12345',
     }).expect(201);
     const other = await login('other-acc@test.org', 'Admin12345', 'other-acc');
     await http.get(`${A}/voucher/${v.id}/files/${done.files[1].id}`).set(as(other)).expect(404);

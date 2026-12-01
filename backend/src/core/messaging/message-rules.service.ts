@@ -21,7 +21,7 @@ export interface MessagingEventSource {
   code: string;
   name: string;
   events: MessagingEventDef[];
-  /** الخانات المتاحة في نصوص هذه الأحداث، بدون الأقواس: «اسم المستفيد» */
+  /** الخانات المتاحة في نصوص هذه الأحداث، بدون الأقواس: «اسم المدعو» */
   placeholders: string[];
   /** المراحل التي يمكن اختيارها لحدث «الوصول إلى مرحلة» */
   stages?: (org: string) => Promise<{ id: string; label: string }[]>;
@@ -37,7 +37,7 @@ export interface EventInput {
 }
 
 /** خانات متاحة في كل النماذج */
-export const GENERAL_PLACEHOLDERS = ['الاسم', 'اسم الجمعية'];
+export const GENERAL_PLACEHOLDERS = ['الاسم', 'اسم الشركة'];
 const PLACEHOLDER = /\{([^{}\n]{1,40})\}/g;
 
 export const placeholdersOf = (body: string) => [...body.matchAll(PLACEHOLDER)].map((m) => m[1].trim());
@@ -47,7 +47,7 @@ export const render = (body: string, vars: Record<string, string>) =>
   body.replace(PLACEHOLDER, (_, k: string) => vars[k.trim()] ?? '').replace(/[ \t]{2,}/g, ' ').trim();
 
 /**
- * نماذج الرسائل وقواعد الإرسال: الجمعية تكتب نماذجها، وتربط كل حدث (ومرحلة) بنموذج وقناة.
+ * نماذج الرسائل وقواعد الإرسال: الشركة تكتب نماذجها، وتربط كل حدث (ومرحلة) بنموذج وقناة.
  * عند وقوع الحدث تُرسل كل القواعد المفعلة المطابقة له عبر طابور الرسائل.
  */
 @Injectable()
@@ -263,7 +263,7 @@ export class MessageRulesService {
       const rules = await this.rules().find({ where: { organizationId: org, event, isActive: true } });
       const matching = rules.filter((r) => !r.stageId || r.stageId === input.stageId);
       if (!matching.length) return null;
-      const vars: Record<string, string> = { 'اسم الجمعية': await this.orgName(org), الاسم: input.toName ?? '', ...input.vars };
+      const vars: Record<string, string> = { 'اسم الشركة': await this.orgName(org), الاسم: input.toName ?? '', ...input.vars };
       let queued = 0;
       let usable = 0;
       for (const r of matching) {
@@ -289,7 +289,7 @@ export class MessageRulesService {
   async manual(org: string, templateId: string, channel: Channel, toName: string | null | undefined) {
     const t = await this.templates().findOne({ where: { id: templateId, organizationId: org, isActive: true } });
     if (!t) throw new BadRequestException('النموذج غير موجود أو موقوف');
-    const vars: Record<string, string> = { 'اسم الجمعية': await this.orgName(org), الاسم: toName ?? '' };
+    const vars: Record<string, string> = { 'اسم الشركة': await this.orgName(org), الاسم: toName ?? '' };
     const bad = placeholdersOf(t.body).filter((p) => !GENERAL_PLACEHOLDERS.includes(p));
     if (bad.length) throw new BadRequestException(`هذا النموذج للإشعارات التلقائية لأن فيه خانات مثل {${bad[0]}}، ولا يصلح للإرسال اليدوي`);
     return {

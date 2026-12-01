@@ -149,7 +149,7 @@ export class BillingOpsService {
     // شهادة «فاتورة» صادرة على الرقم الضريبي والاسم، فلا يتغيران إلا بعد إلغاء الربط
     const [z] = await this.db.query(`SELECT stage FROM bl_zatca WHERE organization_id = $1`, [org]);
     if (z && z.stage !== 'none' && (vatNumber !== s.vatNumber || (dto.sellerName ?? null) !== s.sellerName || dto.mode !== s.mode)) {
-      throw new BadRequestException('الجمعية مربوطة مع منصة «فاتورة» بهذا الرقم الضريبي والاسم والوضع. ألغِ الربط أولًا لتغييرها');
+      throw new BadRequestException('الشركة مربوطة مع منصة «فاتورة» بهذا الرقم الضريبي والاسم والوضع. ألغِ الربط أولًا لتغييرها');
     }
     if (s.mode !== dto.mode && s.mode !== 'off') {
       const [{ n }] = await this.db.query(`SELECT COUNT(*)::int AS n FROM bl_documents WHERE organization_id = $1 AND status IN ('draft', 'pending')`, [org]);

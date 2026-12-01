@@ -143,7 +143,7 @@ export class UsersService {
     };
   }
 
-  /** كل مستخدمي الجمعية بصلاحياتهم الفعلية (لأعداد جدول المستخدمين) */
+  /** كل مستخدمي الشركة بصلاحياتهم الفعلية (لأعداد جدول المستخدمين) */
   async allAsOrgUsers(actor: OrgUser): Promise<OrgUser[]> {
     const rows = await this.users.find({ where: { organizationId: actor.organizationId }, select: { id: true } });
     const out: OrgUser[] = [];

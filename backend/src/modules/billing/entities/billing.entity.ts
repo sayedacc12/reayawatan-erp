@@ -296,7 +296,7 @@ export class BlCustomer {
   @Column({ name: 'partner_id', type: 'uuid', nullable: true })
   partnerId!: string | null;
 
-  /** شروط الدفع الخاصة بالعميل (فارغة = إعدادات الجمعية) */
+  /** شروط الدفع الخاصة بالعميل (فارغة = إعدادات الشركة) */
   @Column({ name: 'payment_term', type: 'varchar', length: 14, nullable: true })
   paymentTerm!: PaymentTerm | null;
 
@@ -307,7 +307,7 @@ export class BlCustomer {
   @Column({ name: 'credit_limit', type: 'numeric', precision: 16, scale: 2, transformer: num, nullable: true })
   creditLimit!: number | null;
 
-  /** موظف المبيعات المسؤول عن العميل (مستخدم في الجمعية) */
+  /** موظف المبيعات المسؤول عن العميل (مستخدم في الشركة) */
   @Column({ name: 'salesperson_id', type: 'uuid', nullable: true })
   salespersonId!: string | null;
 
@@ -877,7 +877,7 @@ export class BlQuotation {
   updatedAt!: Date;
 }
 
-/** مستهدفات المبيعات والتحصيل الشهرية لكل موظف (user_id) أو للجمعية كلها (user_id فارغ) */
+/** مستهدفات المبيعات والتحصيل الشهرية لكل موظف (user_id) أو للشركة كلها (user_id فارغ) */
 @Entity('bl_targets')
 @Index('UQ_bl_targets', ['organizationId', 'year', 'month', 'userKey'], { unique: true })
 export class BlTarget {
@@ -896,7 +896,7 @@ export class BlTarget {
   @Column({ name: 'user_id', type: 'uuid', nullable: true })
   userId!: string | null;
 
-  /** مفتاح الفهرس الفريد (معرّف الموظف أو «org» للجمعية كلها) لأن القيم الفارغة لا تتكرر في الفهرس */
+  /** مفتاح الفهرس الفريد (معرّف الموظف أو «org» للشركة كلها) لأن القيم الفارغة لا تتكرر في الفهرس */
   @Column({ name: 'user_key', type: 'varchar', length: 40 })
   userKey!: string;
 

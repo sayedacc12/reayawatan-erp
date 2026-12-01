@@ -517,7 +517,7 @@ export class BankRecService {
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Sanabel ERP';
     const ws = writeSheet(wb, 'كشف البنك', IMPORT_COLS, [
-      ['2026-11-02', 'إيداع تبرع - محمد العتيبي', 'TRX-1001', null, 5000],
+      ['2026-11-02', 'إيداع تحويل عميل - محمد العتيبي', 'TRX-1001', null, 5000],
       ['2026-11-05', 'شيك مصروف', '000123', 1200, null],
       ['2026-11-30', 'رسوم خدمات بنكية', '', 23, null],
     ]);

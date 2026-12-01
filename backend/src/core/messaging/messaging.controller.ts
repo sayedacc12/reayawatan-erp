@@ -6,7 +6,7 @@ import { MessageRuleDto, MessagesQuery, MessageTemplateDto, MessagingSettingsDto
 import { MessageRulesService } from './message-rules.service';
 import { MessagingService } from './messaging.service';
 
-/** الرسائل النصية والواتساب داخل الجمعية: الإعدادات (لمدير النظام)، والإرسال اليدوي، والسجل */
+/** الرسائل النصية والواتساب داخل الشركة: الإعدادات (لمدير النظام)، والإرسال اليدوي، والسجل */
 @Controller('messaging')
 export class MessagingController {
   constructor(private readonly messaging: MessagingService, private readonly rules: MessageRulesService) {}

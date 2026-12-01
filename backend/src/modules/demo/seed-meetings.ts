@@ -34,7 +34,7 @@ export class MeetingsSeed {
     const org = t.admin.organizationId;
     const s = await this.core.settings(org);
     await this.db.query(`UPDATE mtg_settings SET minutes_footer = $2 WHERE organization_id = $1`, [org, 'حُرر هذا المحضر في نظام سنابل، ويُتحقق من صحة توقيعاته برمز التحقق المطبوع عليه.']);
-    // البيانات التجريبية لا ترسل دعوات ولا طلبات توقيع ولا تذكيرات لأحد (قد تُضاف لجمعية حقيقية):
+    // البيانات التجريبية لا ترسل دعوات ولا طلبات توقيع ولا تذكيرات لأحد (قد تُضاف لشركة حقيقية):
     // يُوقف الإرسال أثناء التعبئة ثم يعود كما كان، واجتماعاتها بلا علامة «أُرسلت الدعوات» فلا يذكّر بها النظام لاحقًا.
     await this.db.query(`UPDATE mtg_settings SET notify_enabled = false WHERE organization_id = $1`, [org]);
     try {

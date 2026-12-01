@@ -8,7 +8,7 @@ import { durationText, OFFICIAL_TEMPLATES } from '../src/modules/hr/contract-tem
 
 /**
  * نماذج العقود في الموارد البشرية: النموذجان الجاهزان يُضافان مرة واحدة، والتعديل والإضافة والنسخ والإيقاف والاسترجاع
- * بسجل، والمتغير غير المعروف يُرفض، والعقد المعبأ من ملف الموظف يحتاج صلاحيتي الموظفين والرواتب، والجمعيات معزولة.
+ * بسجل، والمتغير غير المعروف يُرفض، والعقد المعبأ من ملف الموظف يحتاج صلاحيتي الموظفين والرواتب، والشركات معزولة.
  */
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
 const H = '/api/hr';
@@ -36,7 +36,7 @@ describe('HR contract templates', () => {
     http = request(app.getHttpServer());
     const platform = await login('admin', 'Platform123');
     for (const slug of ['nour', 'amal']) {
-      await http.post('/api/platform/organizations').set(as(platform)).send({ name: `جمعية ${slug}`, slug, adminFullName: 'المدير', adminEmail: `ceo@${slug}.org`, adminPassword: 'Admin12345' }).expect(201);
+      await http.post('/api/platform/organizations').set(as(platform)).send({ name: `شركة ${slug}`, slug, adminFullName: 'المدير', adminEmail: `ceo@${slug}.org`, adminPassword: 'Admin12345' }).expect(201);
     }
     tk.admin = await login('ceo@nour.org', 'Admin12345', 'nour');
     tk.other = await login('ceo@amal.org', 'Admin12345', 'amal');
@@ -90,7 +90,7 @@ describe('HR contract templates', () => {
     await http.post(`${H}/contract-templates/${ids.qiwa}/status`).set(as(tk.other)).send({ isActive: false }).expect(404);
     await http.post(`${H}/contract-templates/${ids.qiwa}/duplicate`).set(as(tk.other)).expect(404);
     await http.post(`${H}/contract-templates/${ids.qiwa}/restore`).set(as(tk.other)).expect(404);
-    // الجمعية الأخرى لها نماذجها الخاصة
+    // الشركة الأخرى لها نماذجها الخاصة
     expect((await list(tk.other)).templates.some((t) => t.id === ids.qiwa)).toBe(false);
   });
 
@@ -142,10 +142,10 @@ describe('HR contract templates', () => {
     const text = c.clauses.flatMap((x: { paragraphs: string[] }) => x.paragraphs).join('\n');
     expect(text).not.toMatch(/\{\{/);
     for (const s of ['سعد محمد العتيبي', '1000000011', 'أخصائي اجتماعي', 'الإدارة العامة', 'الرياض', 'خالد السبيعي', 'سنة واحدة', '90 يومًا',
-      '8,000.00 ريال', 'بدل السكن 2,000.00 ريال', '10,800.00 ريال', 'SA0380000000608010167519', 'جمعية nour', '30 يومًا', '60 يومًا', '180 يومًا', 'منصة قوى']) {
+      '8,000.00 ريال', 'بدل السكن 2,000.00 ريال', '10,800.00 ريال', 'SA0380000000608010167519', 'شركة nour', '30 يومًا', '60 يومًا', '180 يومًا', 'منصة قوى']) {
       expect(text).toContain(s);
     }
-    expect(c.missing).toEqual(expect.arrayContaining(['رقم ترخيص الجمعية', 'تاريخ الميلاد']));
+    expect(c.missing).toEqual(expect.arrayContaining(['رقم ترخيص الشركة', 'تاريخ الميلاد']));
 
     // المتعاون يأخذ نموذج المتعاون الافتراضي بأجره اليومي
     const k = (await http.get(`${H}/employees/${ids.contractor}/contract`).set(as(tk.admin)).expect(200)).body;

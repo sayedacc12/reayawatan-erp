@@ -264,7 +264,7 @@ export class HrController {
     return this.people.create(actor, dto);
   }
 
-  /** نموذج استيراد الموظفين من Excel بقوائم وظائف الجمعية وجنسياتها */
+  /** نموذج استيراد الموظفين من Excel بقوائم وظائف الشركة وجنسياتها */
   @Get('employees/import/template')
   @RequirePermissions(P.employees, P.salaries)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })

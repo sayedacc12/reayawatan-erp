@@ -12,7 +12,7 @@ import { configureApp } from '../src/main';
 /**
  * التسويات البنكية: أول تسوية بأرصدة وبنود افتتاحية، المطابقة الآلية بالمرجع وبالتاريخ القريب، الربط بإتمام الصرف،
  * الفرق صفر شرط للرفع، الاعتماد (والسماح أو المنع لمن أعدّ التسوية)، القفل، ترحيل البنود المعلقة بلا قيود،
- * استيراد الكشف من Excel، تغيّر الدفاتر بعد الاعتماد، إعادة الفتح بعكس التسلسل، منع إغلاق الشهر، الصلاحيات وعزل الجمعيات.
+ * استيراد الكشف من Excel، تغيّر الدفاتر بعد الاعتماد، إعادة الفتح بعكس التسلسل، منع إغلاق الشهر، الصلاحيات وعزل الشركات.
  */
 jest.setTimeout(120_000);
 const DB = process.env.TEST_DATABASE_URL ?? 'postgres://erp:erp@localhost:5432/charity_erp_test';
@@ -59,7 +59,7 @@ describe('Bank reconciliation', () => {
     const platform = await login('admin', 'Platform123');
     for (const [slug, email] of [['albir', 'albir@test.org'], ['other', 'other@test.org']]) {
       await http.post('/api/platform/organizations').set(as(platform)).send({
-        name: `جمعية ${slug}`, slug, adminFullName: 'مدير النظام', adminEmail: email, adminPassword: 'Admin12345',
+        name: `شركة ${slug}`, slug, adminFullName: 'مدير النظام', adminEmail: email, adminPassword: 'Admin12345',
       }).expect(201);
     }
     admin = await login('albir@test.org', 'Admin12345', 'albir');

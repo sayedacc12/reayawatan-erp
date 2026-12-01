@@ -23,8 +23,8 @@ const snapshot = (t: HrContractTemplate): ContractTemplateSnapshot => ({
 });
 
 /**
- * نماذج العقود: إعداد في الموارد البشرية لكل جمعية. تبدأ الجمعية بنموذجين جاهزين (عقد العمل الموحد على هيكل قوى،
- * وعقد المتعاون) فتعدّل بنودهما وتضيف نماذج أخرى. عند الطباعة تُعبّأ المتغيرات من ملف الموظف والجمعية واللائحة.
+ * نماذج العقود: إعداد في الموارد البشرية لكل شركة. تبدأ الشركة بنموذجين جاهزين (عقد العمل الموحد على هيكل قوى،
+ * وعقد المتعاون) فتعدّل بنودهما وتضيف نماذج أخرى. عند الطباعة تُعبّأ المتغيرات من ملف الموظف والشركة واللائحة.
  * كل تعديل يُسجَّل في سجل النموذج (من ومتى والنموذج قبل التعديل)، والنموذج لا يُحذف بل يُوقف.
  */
 /** تعارض اسم النموذج من طلبين متزامنين يرفضه الفهرس الفريد، فنحوله لرسالة واضحة */
@@ -37,12 +37,12 @@ const uniqueName = (e: unknown): never => {
 export class ContractsService {
   constructor(private readonly db: DataSource, private readonly core: HrCore) {}
 
-  /** يضيف النموذجين الجاهزين للجمعية أول مرة فقط (إن لم يكن لديها أي نموذج) */
+  /** يضيف النموذجين الجاهزين للشركة أول مرة فقط (إن لم يكن لديها أي نموذج) */
   private async ensureDefaults(actor: OrgUser) {
     const org = actor.organizationId;
     if (await this.db.getRepository(HrContractTemplate).exists({ where: { organizationId: org } })) return;
     await this.db.transaction(async (em) => {
-      // قفل صف إعدادات الجمعية يمنع إضافة النموذجين مرتين من طلبين متزامنين
+      // قفل صف إعدادات الشركة يمنع إضافة النموذجين مرتين من طلبين متزامنين
       await this.core.settings(org, em);
       await em.query('SELECT organization_id FROM hr_settings WHERE organization_id = $1 FOR UPDATE', [org]);
       if (await em.getRepository(HrContractTemplate).exists({ where: { organizationId: org } })) return;
@@ -212,12 +212,12 @@ export class ContractsService {
     const extra = Math.round((policy.work.overtimeRate - 1) * 100);
     const contractor = e.employmentKind === 'contractor';
     return {
-      'اسم الجمعية': identity?.displayName || o?.name || '........',
-      'رقم ترخيص الجمعية': orBlank(identity?.licenseNo),
+      'اسم الشركة': identity?.displayName || o?.name || '........',
+      'رقم ترخيص الشركة': orBlank(identity?.licenseNo),
       'جهة الترخيص': orBlank(identity?.licenseAuthority ?? 'المركز الوطني لتنمية القطاع غير الربحي'),
-      'الرقم الضريبي للجمعية': orBlank(o?.tax_number),
-      'اسم ممثل الجمعية': orBlank(t.signatoryName),
-      'صفة ممثل الجمعية': orBlank(t.signatoryTitle),
+      'الرقم الضريبي للشركة': orBlank(o?.tax_number),
+      'اسم ممثل الشركة': orBlank(t.signatoryName),
+      'صفة ممثل الشركة': orBlank(t.signatoryTitle),
       'مدينة العقد': orBlank(t.city),
       'تاريخ تحرير العقد': dateText(today()),
       'اسم الموظف': e.fullName,
@@ -281,7 +281,7 @@ export class ContractsService {
     return {
       template: { id: t.id, name: t.name, kind: t.kind, kindLabel: TEMPLATE_KIND_AR[t.kind], version: t.version, mismatch: t.kind !== kind },
       templates: active.map((x) => ({ id: x.id, name: x.name, kind: x.kind, kindLabel: TEMPLATE_KIND_AR[x.kind] })),
-      organizationName: vars['اسم الجمعية'],
+      organizationName: vars['اسم الشركة'],
       employee: { id: e.id, fullName: e.fullName, employeeNo: e.employeeNo, employmentKind: e.employmentKind, qiwaStatus: e.qiwaStatus },
       signatoryName: t.signatoryName, signatoryTitle: t.signatoryTitle,
       clauses: renderClauses(t.clauses, vars),
@@ -289,7 +289,7 @@ export class ContractsService {
     };
   }
 
-  /** يُستخدم في الجمعية التجريبية: القوالب الجاهزة ثم نموذج إضافي */
+  /** يُستخدم في الشركة التجريبية: القوالب الجاهزة ثم نموذج إضافي */
   async seedDefaults(actor: OrgUser) {
     await this.ensureDefaults(actor);
     return this.db.getRepository(HrContractTemplate).find({ where: { organizationId: actor.organizationId, officialKey: In(OFFICIAL_TEMPLATES.map((o) => o.key)) } });

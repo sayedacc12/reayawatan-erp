@@ -2,7 +2,7 @@ import { MigrationInterface, QueryRunner } from "typeorm";
 
 /**
  * مرحلة «إتمام الصرف» لسندات الصرف ومرفقات السندات:
- *  - acc_settings.payment_completion: تفعيل المرحلة لكل جمعية (مفعّلة افتراضيًا).
+ *  - acc_settings.payment_completion: تفعيل المرحلة لكل شركة (مفعّلة افتراضيًا).
  *  - acc_vouchers.no_completion_doc: علامة «لا يوجد مستند إتمام صرف»، وcompleted_at وقت الإتمام.
  *  - acc_voucher_files: المرفقات الاختيارية ومستند إتمام الصرف (الملف في UPLOAD_DIR باسم عشوائي).
  * لا تتغير أي بيانات قائمة: السندات المعتمدة تبقى كما هي بقيودها، والحالة الجديدة completing تُستخدم للسندات القادمة فقط.

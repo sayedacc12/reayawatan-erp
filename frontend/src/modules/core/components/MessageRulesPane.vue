@@ -97,11 +97,12 @@ async function remove(r: Rule) {
   <div>
     <p class="muted small intro">
       اختر الحدث الذي تُرسل عنده الرسالة، ثم النموذج والقناة. يمكن إضافة أكثر من قاعدة للحدث نفسه، ولكل مرحلة من مراحل سير العمل قاعدتها.
-      رسائل طلبات المستفيدين تشغيلية، ولا تظهر نصوصها في سجل الرسائل لأنها تحوي بيانات شخصية.
+      الرسائل التي تحوي بيانات شخصية لا تظهر نصوصها في سجل الرسائل.
     </p>
     <div v-if="loadError" class="alert alert-error">{{ loadError }}</div>
     <div v-if="!templates.length && !loadError" class="alert alert-error">أضف نموذجًا واحدًا على الأقل من تبويب «النماذج» أولًا.</div>
 
+    <p v-if="catalog && !catalog.sources.length" class="muted">لا توجد حاليًا أحداث في الأنظمة تُربط بقواعد إرسال. استخدم النماذج في الإرسال اليدوي من ملفات العملاء والأشخاص.</p>
     <template v-for="src in catalog?.sources ?? []" :key="src.code">
       <h2 class="src">{{ src.name }}</h2>
       <section v-for="e in grouped.filter((g) => g.source.code === src.code)" :key="e.code" class="card ev">

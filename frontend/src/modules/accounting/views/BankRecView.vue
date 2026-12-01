@@ -323,7 +323,7 @@ const STATUS_COLOR: Record<string, string> = { draft: '#64748b', pending: '#6366
 
     <div class="ac-split">
       <section v-for="side in (['bank', 'book'] as const)" :key="side" class="card pm-panel">
-        <h2>{{ side === 'bank' ? 'كشف البنك' : 'دفاتر الجمعية (حساب البنك)' }}
+        <h2>{{ side === 'bank' ? 'كشف البنك' : 'دفاتر الشركة (حساب البنك)' }}
           <span class="pm-tag">{{ side === 'bank' ? r.totals.counts.openBank : r.totals.counts.openBook }} غير مطابق</span></h2>
         <div class="lines">
           <div v-for="l in (side === 'bank' ? bankLines : bookLines)" :key="l.id"

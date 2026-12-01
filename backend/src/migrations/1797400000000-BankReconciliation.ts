@@ -5,9 +5,9 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *  - acc_bank_recs: تسوية شهرية لكل حساب بنكي (متسلسلة، تُقفل بعد الاعتماد).
  *  - acc_bank_rec_lines: بنود التسوية (حركات الكشف وحركات الدفاتر والبنود المرحّلة) ومطابقاتها.
  *  - acc_bank_rec_actions: سجل الإجراءات. acc_bank_rec_files: ملف كشف البنك الأصلي.
- *  - acc_settings.bank_rec_config: إعدادات التسويات لكل جمعية.
+ *  - acc_settings.bank_rec_config: إعدادات التسويات لكل شركة.
  * التسويات لا تُنشئ قيودًا ولا تغيّر أي بيانات قائمة.
- * وتُضاف شاشة «التسويات البنكية» لكل جمعية لها قائمة شاشات محددة وفيها «البنوك والنقدية».
+ * وتُضاف شاشة «التسويات البنكية» لكل شركة لها قائمة شاشات محددة وفيها «البنوك والنقدية».
  * down يحذف الجداول والعمود فقط (إضافة الشاشة forward-only في أثرها، كما في 1797200000000-StoreScreenAccess).
  */
 export class BankReconciliation1797400000000 implements MigrationInterface {

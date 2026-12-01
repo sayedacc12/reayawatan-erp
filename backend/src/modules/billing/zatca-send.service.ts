@@ -97,7 +97,7 @@ export class ZatcaSender implements OnApplicationBootstrap, OnApplicationShutdow
     const response = this.summarize(r, status);
     if (r.status === 400) return { kind: 'rejected', response };
     if (!response.errors.length) {
-      response.errors = [r.status === 0 ? 'تعذر الاتصال بالمنصة' : r.status === 401 || r.status === 403 ? 'رفضت المنصة بيانات شهادة الجمعية' : r.status === 429 ? 'طلبات كثيرة على المنصة' : `ردت المنصة برمز ${r.status}`];
+      response.errors = [r.status === 0 ? 'تعذر الاتصال بالمنصة' : r.status === 401 || r.status === 403 ? 'رفضت المنصة بيانات شهادة الشركة' : r.status === 429 ? 'طلبات كثيرة على المنصة' : `ردت المنصة برمز ${r.status}`];
     }
     return { kind: 'retry', response };
   }
@@ -155,7 +155,7 @@ export class ZatcaSender implements OnApplicationBootstrap, OnApplicationShutdow
     return out.kind;
   }
 
-  /** إرسال كل المعلق لجمعية (بترتيب العداد) */
+  /** إرسال كل المعلق لشركة (بترتيب العداد) */
   async sendPending(org: string, force: boolean, by: string) {
     const rows: { id: string }[] = await this.db.query(
       `SELECT id FROM bl_documents WHERE organization_id = $1 AND zatca_status = 'pending'
@@ -168,14 +168,14 @@ export class ZatcaSender implements OnApplicationBootstrap, OnApplicationShutdow
     return result;
   }
 
-  /** المرور الدوري على كل الجمعيات التي لديها مستندات معلقة */
+  /** المرور الدوري على كل الشركات التي لديها مستندات معلقة */
   async sweep() {
     const orgs: { organization_id: string }[] = await this.db.query(
       `SELECT DISTINCT organization_id FROM bl_documents WHERE zatca_status = 'pending' AND (zatca_next_at IS NULL OR zatca_next_at <= now())`);
     for (const o of orgs) await this.sendPending(o.organization_id, false, 'النظام').catch((e) => this.logger.warn(`ZATCA send failed for an organization: ${(e as Error).message}`));
   }
 
-  /** لوحة متابعة الإرسال لجمعية */
+  /** لوحة متابعة الإرسال لشركة */
   async monitor(org: string) {
     const counts: { status: string; n: number }[] = await this.db.query(
       `SELECT zatca_status AS status, COUNT(*)::int AS n FROM bl_documents WHERE organization_id = $1 AND zatca_status IS NOT NULL GROUP BY zatca_status`, [org]);

@@ -20,7 +20,7 @@ const add = (xs: number[]) => fromH(xs.reduce((t, x) => t + toH(x), 0));
 interface Person { userId: string | null; name: string; sales: number[]; collection: number[]; actualSales: number[]; actualCollection: number[] }
 
 /**
- * مستهدفات المبيعات والتحصيل الشهرية لكل موظف مبيعات وللجمعية كلها، ومقارنتها بالفعلي:
+ * مستهدفات المبيعات والتحصيل الشهرية لكل موظف مبيعات وللشركة كلها، ومقارنتها بالفعلي:
  * المبيعات = صافي الفواتير والإشعارات المدينة ناقص الإشعارات الدائنة الصادرة (قبل الضريبة) حسب موظف المبيعات وشهر الإصدار،
  * والتحصيل = سندات القبض المعتمدة على فواتير الموظف حسب تاريخ السند.
  * والربط مع الموازنة المعتمدة للسنة (نظام التخطيط): بنود الإيرادات المرتبطة بحسابات إيراد المبيعات، مخططها الشهري وفعليها من القيود.
@@ -56,7 +56,7 @@ export class TargetsService {
       if (!people.has(k)) people.set(k, { userId, name: users.find((u) => u.id === userId)?.fullName ?? name ?? 'بلا موظف مبيعات', sales: zeros(), collection: zeros(), actualSales: zeros(), actualCollection: zeros() });
       return people.get(k)!;
     };
-    const orgRow: Person = { userId: null, name: 'الجمعية كلها', sales: zeros(), collection: zeros(), actualSales: zeros(), actualCollection: zeros() };
+    const orgRow: Person = { userId: null, name: 'الشركة كلها', sales: zeros(), collection: zeros(), actualSales: zeros(), actualCollection: zeros() };
     for (const t of targets) {
       const p = t.userKey === ORG ? orgRow : person(t.userId);
       p.sales[t.month - 1] = t.salesTarget;
@@ -72,7 +72,7 @@ export class TargetsService {
       person(r.userId, r.name).actualCollection[r.m - 1] = v;
       orgRow.actualCollection[r.m - 1] = fromH(toH(orgRow.actualCollection[r.m - 1]) + toH(v));
     }
-    // مستهدف الجمعية إن لم يُحدد = مجموع مستهدفات الموظفين
+    // مستهدف الشركة إن لم يُحدد = مجموع مستهدفات الموظفين
     const staff = [...people.values()];
     if (!targets.some((t) => t.userKey === ORG)) {
       orgRow.sales = orgRow.sales.map((_, i) => add(staff.map((p) => p.sales[i])));
@@ -136,7 +136,7 @@ export class TargetsService {
     const ids = [...new Set(dto.rows.map((r) => r.userId).filter(Boolean))] as string[];
     if (ids.length) {
       const found: { id: string }[] = await this.db.query('SELECT id FROM users WHERE organization_id = $1 AND id = ANY($2)', [org, ids]);
-      if (found.length !== ids.length) throw new BadRequestException('موظف في المستهدفات غير موجود في الجمعية');
+      if (found.length !== ids.length) throw new BadRequestException('موظف في المستهدفات غير موجود في الشركة');
     }
     const keys = dto.rows.map((r) => `${r.userId ?? ORG}:${r.month}`);
     if (new Set(keys).size !== keys.length) throw new BadRequestException('مستهدف مكرر للموظف والشهر نفسيهما');

@@ -43,15 +43,15 @@ export interface NotifyInput {
   /** متغيرات قالب واتساب بالترتيب المعروض في الإعدادات */
   params: string[];
   dedupeKey?: string;
-  /** بيانات شخصية (مثل قرار طلب المستفيد): يُمسح نصها بعد الإرسال ولا يظهر في السجل */
+  /** بيانات شخصية (مثل رابط توقيع المحضر): يُمسح نصها بعد الإرسال ولا يظهر في السجل */
   sensitive?: boolean;
 }
 
 const clean = (s: string | null | undefined) => (s ?? '').trim() || null;
 
 /**
- * الرسائل النصية والواتساب لكل جمعية: الإعدادات بحساب الجمعية لدى المزود، والطابور والسجل، والإشعارات.
- * كل رسالة تُحفظ في صندوق الصادر أولًا، والعامل يرسلها ويعيد المحاولة ويحترم الحد اليومي للجمعية.
+ * الرسائل النصية والواتساب لكل شركة: الإعدادات بحساب الشركة لدى المزود، والطابور والسجل، والإشعارات.
+ * كل رسالة تُحفظ في صندوق الصادر أولًا، والعامل يرسلها ويعيد المحاولة ويحترم الحد اليومي للشركة.
  * لا يفشل أي إجراء في النظام بسبب الرسائل: الإشعارات تُضاف للطابور فقط.
  */
 @Injectable()
@@ -89,7 +89,7 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     return { channel: 'off', template: null, ...(s.events?.[e] ?? {}) };
   }
 
-  /** هل يصل إشعار هذا الحدث للجمعية الآن (القناة مختارة وجاهزة وقالب الواتساب محدد)؟ */
+  /** هل يصل إشعار هذا الحدث للشركة الآن (القناة مختارة وجاهزة وقالب الواتساب محدد)؟ */
   async ready(org: string, event: MessagingEvent) {
     try {
       const s = await this.row(org);
@@ -201,7 +201,7 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
    */
   async queue(m: QueueMessage): Promise<OutboundMessage | null> {
     const to = toIntlPhone(m.to);
-    // الرسائل النصية للجوالات السعودية فقط (حماية رصيد الجمعية من الأرقام الدولية مرتفعة التكلفة)
+    // الرسائل النصية للجوالات السعودية فقط (حماية رصيد الشركة من الأرقام الدولية مرتفعة التكلفة)
     if (!to || (m.channel === 'sms' && !to.startsWith('966'))) return null;
     const s = await this.row(m.organizationId);
     let skip = this.channelProblem(s, m.channel);
@@ -227,7 +227,7 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     return this.db.getRepository(OutboundMessage).findOneOrFail({ where: { id, organizationId: m.organizationId } });
   }
 
-  /** إشعار تلقائي من النظام حسب اختيار الجمعية لهذا الحدث (موقوف أو نصية أو واتساب). لا يرمي خطأ أبدًا */
+  /** إشعار تلقائي من النظام حسب اختيار الشركة لهذا الحدث (موقوف أو نصية أو واتساب). لا يرمي خطأ أبدًا */
   async notify(org: string, event: MessagingEvent, n: NotifyInput) {
     try {
       const s = await this.row(org);
@@ -272,13 +272,13 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     if (dto.channel === 'whatsapp' && !s.waGeneralTemplate) throw new BadRequestException('حدّد القالب العام أولًا لإرسال رسالة واتساب تجريبية');
     const row = await this.queue({
       organizationId: actor.organizationId, channel: dto.channel, to, toName: actor.fullName,
-      body: 'رسالة تجريبية من نظام سنابل: الربط يعمل بنجاح.', kind: 'test', createdBy: { id: actor.id, name: actor.fullName }, noKick: true,
+      body: 'رسالة تجريبية من النظام: الربط يعمل بنجاح.', kind: 'test', createdBy: { id: actor.id, name: actor.fullName }, noKick: true,
     });
     if (!row) throw new BadRequestException('تعذر إضافة الرسالة');
     if ((await this.roomToday(actor.organizationId)) <= 0) {
       await this.db.query(`UPDATE message_outbox SET status = 'skipped', last_error = $3 WHERE id = $1 AND organization_id = $2`,
-        [row.id, actor.organizationId, 'بلغت الجمعية الحد اليومي للرسائل']);
-      return { ok: false, status: 'skipped', error: 'بلغت الجمعية الحد اليومي للرسائل. ارفعه من الإعدادات أو انتظر حتى الغد' };
+        [row.id, actor.organizationId, 'بلغت الشركة الحد اليومي للرسائل']);
+      return { ok: false, status: 'skipped', error: 'بلغت الشركة الحد اليومي للرسائل. ارفعه من الإعدادات أو انتظر حتى الغد' };
     }
     const claimed = await this.claim(row.id, actor.organizationId);
     if (claimed) await this.deliver(claimed);
@@ -311,8 +311,8 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
   }
 
   /**
-   * يرسل الرسائل المستحقة لكل الجمعيات. يحجز الدفعة بقفل لتجنب الإرسال المكرر،
-   * ولا يتجاوز الحد اليومي لكل جمعية (ما زاد يبقى في الطابور ويُرسل لاحقًا).
+   * يرسل الرسائل المستحقة لكل الشركات. يحجز الدفعة بقفل لتجنب الإرسال المكرر،
+   * ولا يتجاوز الحد اليومي لكل شركة (ما زاد يبقى في الطابور ويُرسل لاحقًا).
    */
   async processQueue(): Promise<number> {
     if (this.running) return 0;
@@ -337,7 +337,7 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
         if (room.get(m.organizationId)! <= 0) {
           await this.db.query(
             `UPDATE message_outbox SET status = 'queued', attempts = attempts - 1, next_attempt_at = now() + interval '30 minutes',
-                    last_error = 'بلغت الجمعية الحد اليومي للرسائل، وستُرسل لاحقًا' WHERE id = $1 AND organization_id = $2`, [m.id, m.organizationId]);
+                    last_error = 'بلغت الشركة الحد اليومي للرسائل، وستُرسل لاحقًا' WHERE id = $1 AND organization_id = $2`, [m.id, m.organizationId]);
           continue;
         }
         if (await this.deliver(m)) {
@@ -351,7 +351,7 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     }
   }
 
-  /** المتبقي من الحد اليومي للجمعية (آخر 24 ساعة) */
+  /** المتبقي من الحد اليومي للشركة (آخر 24 ساعة) */
   private async roomToday(org: string) {
     const [r] = await this.db.query(
       `SELECT COALESCE((SELECT daily_limit FROM org_messaging_settings WHERE organization_id = $1), 200)

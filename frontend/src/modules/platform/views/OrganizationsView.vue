@@ -174,7 +174,7 @@ const until = (o: Org) => (o.state === 'trial' ? o.trialEndsOn : o.subscriptionE
         <button class="btn btn-primary btn-sm" @click="issueTemp(r)">إصدار كلمة مرور مؤقتة</button>
       </div>
     </section>
-    <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" note="تأكد أولًا أن الطلب منه شخصيًا (اتصال بالجمعية)." :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
+    <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" note="تأكد أولًا أن الطلب منه شخصيًا (اتصال بالشركة)." :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
     <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="temp.url" :place="temp.place" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" :email-url="temp.emailUrl" :email="temp.email" @close="temp = null" />
 
     <div class="card table-wrap">

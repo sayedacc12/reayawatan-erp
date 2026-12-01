@@ -9,7 +9,7 @@ import { addDays } from './hr-policy';
 import { HR_PERMISSIONS as P } from './hr.manifest';
 import { RequestsService } from './requests.service';
 
-/** أنواع المستندات الجاهزة لكل جمعية، وتعدّلها وتضيف غيرها من الإعدادات */
+/** أنواع المستندات الجاهزة لكل شركة، وتعدّلها وتضيف غيرها من الإعدادات */
 export const DEFAULT_DOCUMENT_TYPES: DocumentType[] = [
   { code: 'national_id', name: 'صورة الهوية أو الإقامة', hasExpiry: true, alertDays: 60, required: true, multiple: false, isActive: true, sync: 'id' },
   { code: 'signed_contract', name: 'عقد العمل الموقع من الطرفين', hasExpiry: false, alertDays: 0, required: true, multiple: false, isActive: true, sync: null },

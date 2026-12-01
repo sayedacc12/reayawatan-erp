@@ -24,7 +24,7 @@ const CONTRACT: Record<string, ContractType> = { 'محدد المدة': 'fixed',
 const QIWA: Record<string, QiwaStatus> = { 'موثق': 'documented', 'موثّق': 'documented', 'قيد التوثيق': 'pending', 'غير موثق': 'not_documented', 'غير موثّق': 'not_documented' };
 const BASIS: Record<string, PayBasis> = { 'مبلغ شهري': 'monthly', 'باليوم': 'daily', 'بالساعة': 'hourly', 'بالمهمة': 'task', 'متطوع بلا أجر': 'volunteer' };
 
-/** أعمدة النموذج: القسم الأول يعبئه الموظف، والثاني إدارة الجمعية */
+/** أعمدة النموذج: القسم الأول يعبئه الموظف، والثاني إدارة الشركة */
 const COLS: (SheetCol & { owner: 'e' | 'a'; hint: string; listKey?: string; fmt?: 'date' | 'text' | 'money' })[] = [
   { key: 'fullName', label: 'الاسم الكامل (رباعي)', required: true, width: 30, owner: 'e', hint: 'كما في الهوية', fmt: 'text' },
   { key: 'idType', label: 'نوع الهوية', required: true, width: 14, owner: 'e', hint: 'اختر من القائمة', listKey: 'idType' },
@@ -85,7 +85,7 @@ async function dtoErrors(plain: object): Promise<string[]> {
 /**
  * استيراد الموظفين من Excel: نموذج يُنزَّل من النظام بقوائم الوظائف والجنسيات، يعبئه الموظف بياناته
  * والإدارة العقد والراتب، ثم يُفحص ويُحفظ كله أو لا شيء. صاحب رقم الهوية المسجل مسبقًا يُتخطى ولا يتغير.
- * ويُربط الموظف بحساب دخوله إن وُجد في الجمعية حساب نشط بالبريد نفسه غير مربوط بموظف آخر وليس مدير نظام الجمعية،
+ * ويُربط الموظف بحساب دخوله إن وُجد في الشركة حساب نشط بالبريد نفسه غير مربوط بموظف آخر وليس مدير نظام الشركة،
  * ويظهر الحساب المطابق في تقرير الفحص قبل الحفظ، ويُسجل كل استيراد (من ومتى والملف ومن أُضيف وما رُبط).
  */
 @Injectable()
@@ -114,7 +114,7 @@ export class EmployeeImportService {
     [
       'نموذج بيانات الموظفين',
       '1. اكتب بيانات كل موظف في صف واحد في ورقة «بيانات الموظفين»، بدءًا من الصف الرابع.',
-      '2. القسم الأخضر يعبئه الموظف نفسه، والقسم البني تعبئه إدارة الجمعية. الحقول التي بجانبها * إلزامية.',
+      '2. القسم الأخضر يعبئه الموظف نفسه، والقسم البني تعبئه إدارة الشركة. الحقول التي بجانبها * إلزامية.',
       '3. اختر من القوائم المنسدلة، واكتب التواريخ بالميلادي بالشكل 2026-12-31، والأرقام بالأرقام الإنجليزية بلا مسافات.',
       '4. اختر «نوع الهوية» قبل رقمها: الهوية الوطنية تبدأ بـ1، والإقامة تبدأ بـ2.',
       '5. الموظف على الرواتب: اكتب راتبه الأساسي وبدلاته. المتعاون: اختر أساس أجره واكتب قيمته، أو «متطوع بلا أجر».',
@@ -143,7 +143,7 @@ export class EmployeeImportService {
     ws.mergeCells(1, 1, 1, emp);
     ws.mergeCells(1, emp + 1, 1, COLS.length);
     ws.getCell(1, 1).value = 'القسم الأول: يعبئه الموظف';
-    ws.getCell(1, emp + 1).value = 'القسم الثاني: تعبئه إدارة الجمعية';
+    ws.getCell(1, emp + 1).value = 'القسم الثاني: تعبئه إدارة الشركة';
     for (const c of [ws.getCell(1, 1), ws.getCell(1, emp + 1)]) {
       c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 12 };
       c.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -202,7 +202,7 @@ export class EmployeeImportService {
       if (nationalId && ids.has(nationalId)) m.push('رقم الهوية مكرر في الملف');
       ids.add(nationalId);
       const nationality = norm(v.nationality);
-      if (nationality && !ctx.nationalities.includes(nationality)) m.push(`الجنسية «${nationality}» ليست في قائمة الجنسيات بإعدادات الجمعية`);
+      if (nationality && !ctx.nationalities.includes(nationality)) m.push(`الجنسية «${nationality}» ليست في قائمة الجنسيات بإعدادات الشركة`);
       const isSaudi = nationality === 'سعودي' || nationality === 'سعودية';
       if (nationality && isSaudi !== (v.idType === 'هوية وطنية')) m.push(isSaudi ? 'السعودي نوع هويته «هوية وطنية»' : 'غير السعودي نوع هويته «إقامة»');
       const gender = GENDER[v.gender];
@@ -283,7 +283,7 @@ export class EmployeeImportService {
     const existing = new Set((await this.db.getRepository(HrEmployee).find({
       where: { organizationId: org, nationalId: In(parsed.map((p) => p.dto.nationalId)) }, select: { nationalId: true },
     })).map((e) => e.nationalId));
-    // حساب الدخول بالبريد نفسه في الجمعية: نشط، غير مربوط بموظف، وليس مدير نظام الجمعية
+    // حساب الدخول بالبريد نفسه في الشركة: نشط، غير مربوط بموظف، وليس مدير نظام الشركة
     // (البريد يكتبه الموظف، فلا يُربط به حساب صلاحياته كاملة؛ يُربط هذا من ملف الموظف يدويًا)
     const users: { id: string; email: string; full_name: string }[] = await this.db.query(
       `SELECT u.id, lower(u.email) AS email, u.full_name FROM users u WHERE u.organization_id = $1 AND lower(u.email) = ANY($2::text[])

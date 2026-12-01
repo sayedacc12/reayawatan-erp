@@ -310,7 +310,7 @@ describe('Billing stages 2-3: ZATCA onboarding, signed XML, the hash chain, clea
     const mon = (await http.get(`${B}/zatca/monitor`).set(as(tok.issuer)).expect(200)).body;
     expect(mon.counts).toMatchObject({ not_sent: 0, pending: notSent });
     await http.get(`${B}/zatca/monitor`).set(as(tok.clerk)).expect(403);
-    // الجمعية الأخرى لا ترى طابور هذه الجمعية ولا ترسله
+    // الشركة الأخرى لا ترى طابور هذه الشركة ولا ترسله
     const otherMon = (await http.get(`${B}/zatca/monitor`).set(as(tok.other)).expect(200)).body;
     expect(otherMon.counts.pending).toBe(0);
     expect((await http.post(`${B}/zatca/send-pending`).set(as(tok.other)).expect(200)).body.result).toEqual({});
@@ -398,7 +398,7 @@ describe('Billing stages 2-3: ZATCA onboarding, signed XML, the hash chain, clea
     expect((await http.get(`${B}/dashboard`).set(as(tok.admin)).expect(200)).body.mode).toBe('registered');
     // الرقم الضريبي مربوط بالشهادة فلا يتغير قبل إلغاء الربط
     await http.put(`${B}/settings`).set(as(tok.admin)).send({
-      mode: 'registered', sellerName: 'جمعية المبيعات', vatNumber: '310999999900003', idType: 'CRN', idNumber: '1010123456', address: ADDRESS, vatRate: 15,
+      mode: 'registered', sellerName: 'شركة المبيعات', vatNumber: '310999999900003', idType: 'CRN', idNumber: '1010123456', address: ADDRESS, vatRate: 15,
       receivablesAccountId: acc.ar, vatOutputAccountId: acc.vat, revenueAccountId: acc.revenue, paymentDays: 30,
     }).expect(400);
     await http.post(`${B}/zatca/reset`).set(as(tok.admin)).send({ reason: 'تجديد الشهادة' }).expect(200);

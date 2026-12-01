@@ -209,7 +209,7 @@ async function reset() {
       <form class="card modal" style="max-width: 520px" @submit.prevent="setSending">
         <h2>{{ sendOpen === 'on' ? 'تفعيل إرسال المستندات للمنصة' : 'إيقاف إرسال المستندات للمنصة' }}</h2>
         <p v-if="sendOpen === 'on'" class="pm-muted" style="font-size: .86rem">بعد التفعيل لا تصدر الفاتورة الضريبية إلا بعد قبول منصة «فاتورة» لها، وتُرسل المبسطة تلقائيًا. ويكون تاريخ الإصدار هو اليوم. والمستندات الموقّعة سابقًا بالبيئة نفسها تُرسل أيضًا.</p>
-        <p v-else class="pm-muted" style="font-size: .86rem">بعد الإيقاف تصدر الفواتير موقّعة دون إرسال، ويستمر إرسال ما في الطابور. في بيئة الإنتاج يبقى الإرسال التزامًا نظاميًا على الجمعية.</p>
+        <p v-else class="pm-muted" style="font-size: .86rem">بعد الإيقاف تصدر الفواتير موقّعة دون إرسال، ويستمر إرسال ما في الطابور. في بيئة الإنتاج يبقى الإرسال التزامًا نظاميًا على الشركة.</p>
         <label class="field"><span>السبب</span><input v-model="sendReason" class="input" required minlength="3" maxlength="500" /></label>
         <div class="modal-actions"><button class="btn btn-primary" :disabled="busy">تأكيد</button><button type="button" class="btn" @click="sendOpen = null">رجوع</button></div>
       </form>

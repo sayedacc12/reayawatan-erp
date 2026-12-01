@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * إعداد الرسائل النصية والواتساب للجمعية: المزود وبيانات حساب الجمعية لديه (التكلفة على حساب الجمعية)،
+ * إعداد الرسائل النصية والواتساب للشركة: المزود وبيانات حساب الشركة لديه (التكلفة على حساب الشركة)،
  * وقالب واتساب العام، والإشعارات التلقائية، والحد اليومي، ورسالة تجريبية.
  * الأسرار لا تعود من الخادم أبدًا: يظهر آخر 4 خانات منها فقط، وتركها فارغة يبقي المحفوظ.
  */
@@ -135,7 +135,7 @@ const showHistory = ref(false);
 type Tab = 'connect' | 'templates' | 'rules';
 const tab = ref<Tab>('connect');
 const TABS: [Tab, string][] = [['connect', 'الربط بالمزود'], ['templates', 'النماذج'], ['rules', 'قواعد الإرسال']];
-/** الإشعار القديم الثابت: يظهر فقط إن كانت الجمعية فعّلته، لتستطيع إيقافه بعد إضافة قواعدها */
+/** الإشعار القديم الثابت: يظهر فقط إن كانت الشركة فعّلته، لتستطيع إيقافه بعد إضافة قواعدها */
 const legacyOn = computed(() => !!s.value && Object.values(s.value.events).some((e) => e.channel !== 'off'));
 const unsaved = computed(() => !!s.value && (form.smsSecret || form.waToken));
 const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -150,8 +150,8 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
     <div v-if="loadError" class="alert alert-error">{{ loadError }}</div>
     <template v-if="s">
       <p class="muted intro">
-        اربط حساب الجمعية لدى مزود الرسائل النصية أو واتساب للأعمال، ليرسل النظام الرسائل باسم الجمعية.
-        تكلفة الرسائل على حساب الجمعية لدى المزود مباشرة. بيانات الحساب تُحفظ مشفرة ولا تظهر بعد حفظها.
+        اربط حساب الشركة لدى مزود الرسائل النصية أو واتساب للأعمال، ليرسل النظام الرسائل باسم الشركة.
+        تكلفة الرسائل على حساب الشركة لدى المزود مباشرة. بيانات الحساب تُحفظ مشفرة ولا تظهر بعد حفظها.
       </p>
 
       <div class="msg-stats">
@@ -188,7 +188,7 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
             </div>
             <div class="field">
               <label>اسم المرسل المعتمد</label>
-              <input v-model="form.smsSender" class="input" dir="ltr" maxlength="11" placeholder="Sanabel" />
+              <input v-model="form.smsSender" class="input" dir="ltr" maxlength="11" placeholder="ReayaWatan" />
               <small class="muted">بحروف إنجليزية كما اعتمدته هيئة الاتصالات لدى المزود.</small>
             </div>
             <div v-if="form.smsProvider === 'msegat'" class="field">
@@ -211,7 +211,7 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
             <span :class="['badge', s.waReady ? 'badge-success' : 'badge-muted']">{{ s.waReady ? 'مفعل وجاهز' : 'غير مفعل' }}</span>
           </div>
           <p class="muted small">
-            يلزم حساب «WhatsApp Business Platform» للجمعية لدى Meta. واتساب لا يسمح بأن تبدأ الجمعية المحادثة إلا بقالب معتمد مسبقًا من Meta،
+            يلزم حساب «WhatsApp Business Platform» للشركة لدى Meta. واتساب لا يسمح بأن تبدأ الشركة المحادثة إلا بقالب معتمد مسبقًا من Meta،
             فأنشئ القوالب في حسابك أولًا ثم اكتب أسماءها هنا كما هي.
           </p>
           <div class="grid2">
