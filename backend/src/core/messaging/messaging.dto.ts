@@ -28,6 +28,15 @@ export class EventSettingDto {
 export class EventsDto {
   @IsOptional() @ValidateNested() @Type(() => EventSettingDto)
   beneficiaryRequest?: EventSettingDto;
+
+  @IsOptional() @ValidateNested() @Type(() => EventSettingDto)
+  meetingInvite?: EventSettingDto;
+
+  @IsOptional() @ValidateNested() @Type(() => EventSettingDto)
+  meetingReminder?: EventSettingDto;
+
+  @IsOptional() @ValidateNested() @Type(() => EventSettingDto)
+  minutesSign?: EventSettingDto;
 }
 
 /**

@@ -12,7 +12,7 @@ import StarterSettings from '../../../components/StarterSettings.vue';
 const route = useRoute();
 const toast = useToast();
 const tab = ref<'general' | 'permissions'>(route.query.tab === 'permissions' ? 'permissions' : 'general');
-const f = reactive({ signDays: 5, taskDays: 30, defaultQuorum: 51, minutesFooter: '' });
+const f = reactive({ signDays: 5, taskDays: 30, defaultQuorum: 51, minutesFooter: '', notifyEnabled: true, remindDays: 1, signRemind: true });
 const busy = ref(false);
 const error = ref('');
 onMounted(async () => {
@@ -41,7 +41,7 @@ async function save() {
     <section class="pm-hero mt-hero">
       <p class="pm-kicker">الاجتماعات واللجان</p>
       <h1>الإعدادات</h1>
-      <p class="pm-sub">مهلة توقيع المحاضر، والموعد الافتراضي لتنفيذ التوصيات، والنصاب الافتراضي، وتذييل المحاضر، وصلاحيات النظام.</p>
+      <p class="pm-sub">مهلة توقيع المحاضر، والموعد الافتراضي لتنفيذ التوصيات، والنصاب الافتراضي، والدعوات والتذكيرات، وتذييل المحاضر، وصلاحيات النظام.</p>
     </section>
     <StarterSettings module="meetings" />
     <div class="pm-tabs">
@@ -55,6 +55,17 @@ async function save() {
         <label class="field"><span>موعد تنفيذ التوصية إن لم يُحدد (يوم)</span><input v-model.number="f.taskDays" type="number" min="1" max="365" class="input" /></label>
         <label class="field"><span>النصاب الافتراضي للجهات الجديدة (%)</span><input v-model.number="f.defaultQuorum" type="number" min="1" max="100" class="input" /></label>
       </div>
+      <p class="cm-sec" style="margin-top: 6px">الإشعارات خارج النظام</p>
+      <label class="field" style="flex-direction: row; align-items: center; gap: 8px"><input v-model="f.notifyEnabled" type="checkbox" /><span>إرسال الدعوات وتغيير الموعد والإلغاء وطلبات توقيع المحضر بالبريد</span></label>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 12px">
+        <label class="field"><span>التذكير قبل الاجتماع (يوم، 0 = بلا تذكير)</span><input v-model.number="f.remindDays" type="number" min="0" max="7" class="input" :disabled="!f.notifyEnabled" /></label>
+        <label class="field" style="flex-direction: row; align-items: center; gap: 8px; margin-top: 22px"><input v-model="f.signRemind" type="checkbox" :disabled="!f.notifyEnabled" /><span>التذكير قبل انتهاء مهلة التوقيع بيوم</span></label>
+      </div>
+      <p class="pm-muted" style="font-size: .8rem; margin: 0 0 10px">
+        تصل الرسائل بالبريد لمن له بريد. ولإرسالها بالرسائل النصية أو الواتساب أيضًا، فعّل أحداث «دعوات الاجتماعات» و«التذكير بالاجتماع» و«رابط توقيع المحضر» من
+        <RouterLink to="/settings/messaging">إعدادات الرسائل</RouterLink>.
+        يُرسل لمن هو خارج النظام رابط التوقيع ورمز التحقق كلٌّ في رسالة منفصلة، ومن لا بريد له ولا جوال يصدر له أمين السر الرابط يدويًا كما هو الآن.
+      </p>
       <label class="field"><span>تذييل المحضر المطبوع</span><textarea v-model="f.minutesFooter" class="input" rows="3" placeholder="مثال: يُحفظ هذا المحضر لدى أمانة المجلس، ويمكن التحقق منه برمز التحقق" /></label>
       <div class="alert" style="background: #eef2ff; color: #3730a3">
         <b>كيف يُؤمَّن التوقيع الإلكتروني؟</b><br />

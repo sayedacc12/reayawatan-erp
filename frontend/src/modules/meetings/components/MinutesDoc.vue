@@ -23,6 +23,18 @@ defineProps<{ m: Snapshot; draft?: boolean }>();
       <thead><tr><th>#</th><th>الاسم</th><th>الصفة</th><th>الحضور</th></tr></thead>
       <tbody><tr v-for="(a, i) in m.attendees" :key="i"><td>{{ i + 1 }}</td><td>{{ a.name }}<small v-if="a.title"> ({{ a.title }})</small></td><td>{{ a.guest ? 'مدعو' : a.role }}</td><td>{{ a.attendance }}</td></tr></tbody>
     </table>
+    <template v-if="m.followUp?.length">
+      <h3>متابعة توصيات الاجتماعات السابقة</h3>
+      <table>
+        <thead><tr><th>الاجتماع</th><th>التوصية أو القرار</th><th>المسؤول</th><th>الموعد</th><th>الحالة</th></tr></thead>
+        <tbody>
+          <tr v-for="(r, i) in m.followUp" :key="i">
+            <td><span dir="ltr">{{ r.refNo }}</span> ({{ r.kind }} {{ r.seq }})</td><td>{{ r.text }}</td><td>{{ r.owner ?? '—' }}</td><td>{{ fmtDate(r.dueDate) }}</td>
+            <td>{{ r.status ?? r.statusLabel }} {{ r.progress }}%<b v-if="r.overdue" style="color: #b91c1c"> · متأخرة</b></td>
+          </tr>
+        </tbody>
+      </table>
+    </template>
     <h3>جدول الأعمال وما دار فيه</h3>
     <section v-for="it in m.items" :key="it.seq" style="margin-bottom: 14px">
       <b>البند {{ it.seq }}: {{ it.title }}</b><small v-if="it.presenter" style="color: #64748b"> (عرض: {{ it.presenter }})</small>

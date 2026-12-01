@@ -7,6 +7,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/main';
+import { MeetingsNotifier } from '../src/modules/meetings/meetings.notify';
 
 /**
  * الاتصالات الإدارية والمهام والاجتماعات: سرية المعاملات (لا يراها حتى مدير النظام إن لم يكن طرفًا)، المتابع يطلع ولا يتدخل،
@@ -35,6 +36,7 @@ describe('Comms, tasks and meetings', () => {
     Object.assign(process.env, {
       DATABASE_URL: DB, JWT_SECRET: 'test-secret', UPLOAD_DIR: uploadDir,
       PLATFORM_ADMIN_EMAIL: 'platform@test.org', PLATFORM_ADMIN_PASSWORD: 'Platform123',
+      MAIL_TRANSPORT: 'test', PUBLIC_URL: 'https://sanabel.test',
     });
     const reset = new DataSource({ type: 'postgres', url: DB });
     await reset.initialize();
@@ -62,6 +64,7 @@ describe('Comms, tasks and meetings', () => {
     await app.get(DataSource).destroy();
     await app.close();
     rmSync(uploadDir, { recursive: true, force: true });
+    for (const k of ['MAIL_TRANSPORT', 'PUBLIC_URL']) delete process.env[k];
   });
 
   const txn = (over: Record<string, unknown> = {}) => ({
@@ -224,5 +227,112 @@ describe('Comms, tasks and meetings', () => {
     expect(v.body.signatures).toHaveLength(3);
     expect(v.body.signatures.every((s: { matches: boolean }) => s.matches)).toBe(true);
     await http.get('/api/public/minutes/verify/NOPE0000').expect(404);
+  });
+  it('meeting notifications: invitation, reschedule, reminders, sign link and code, follow-up of previous recommendations', async () => {
+    const db = app.get(DataSource);
+    const notifier = app.get(MeetingsNotifier);
+    const outbox = async (id: string) => db.query(
+      `SELECT to_email AS "to", kind, text FROM mail_outbox WHERE organization_id IS NOT NULL AND text LIKE '%' || $1 || '%' ORDER BY created_at`, [id],
+    ) as Promise<{ to: string; kind: string; text: string | null }[]>;
+    const kinds = async (refNo: string) => (await outbox(refNo)).map((r) => `${r.kind}:${r.to}`);
+    const body = (await http.post(`${M}/bodies`).set(as(tok.admin)).send({
+      kind: 'committee', code: 'FIN', name: 'اللجنة المالية', quorumPercent: 50, isConfidential: false, isActive: true,
+      members: [
+        { type: 'user', userId: uid.manager, role: 'chair', voting: true },
+        { type: 'external', name: 'أ. ريم الخارجية', role: 'member', email: 'reem@outside.test', voting: true },
+        { type: 'external', name: 'أ. بدر بلا بريد', role: 'member', mobile: '0551112222', voting: true },
+      ],
+    }).expect(201)).body;
+    const plan = { bodyId: body.id, title: 'اجتماع اللجنة المالية الأول', meetingType: 'ordinary', mode: 'in_person', location: 'قاعة المالية', meetingDate: inDays(1), startTime: '10:00', endTime: '11:00', agenda: ['متابعة الميزانية'] };
+    let m = (await http.post(M).set(as(tok.admin)).send(plan).expect(201)).body;
+    const id = m.id;
+    // المسودة لا تُرسل شيئًا، والاعتماد يرسل الدعوة بالبريد لكل من له بريد (الموظف من حسابه، والخارجي من بياناته)
+    expect(await kinds(m.refNo)).toEqual([]);
+    m = (await http.post(`${M}/m/${id}/submit`).set(as(tok.admin)).expect(201)).body;
+    expect(m.status).toBe('scheduled');
+    expect(m.history.map((h: { action: string }) => h.action)).toContain('notify-invite');
+    expect(await kinds(m.refNo)).toEqual(expect.arrayContaining(['meeting-meetingInvite:manager@test.org', 'meeting-meetingInvite:reem@outside.test']));
+    const invite = (await outbox(m.refNo)).find((r) => r.to === 'reem@outside.test')!;
+    expect(invite.text).toContain('calendar.google.com');
+    expect(invite.text).toContain('متابعة الميزانية');
+
+    // تغيير الموعد يرسل إشعارًا بالموعد الجديد، والتذكير لا يتكرر مع دعوة حديثة
+    m = (await http.put(`${M}/m/${id}`).set(as(tok.admin)).send({ ...plan, startTime: '12:00', endTime: '13:00' }).expect(200)).body;
+    expect((await outbox(m.refNo)).filter((r) => r.kind === 'meeting-meetingInvite')).toHaveLength(4);
+    expect(await notifier.remind(inDays(0), 10)).toBe(0);
+    // دعوة قديمة: يُذكَّر مرة واحدة فقط لكل موعد، ولا تذكير ليلًا
+    await db.query(`UPDATE mtg_meetings SET history = (SELECT jsonb_agg(CASE WHEN e->>'action' LIKE 'notify-%' THEN jsonb_set(e, '{at}', to_jsonb((now() - interval '2 days')::text)) ELSE e END) FROM jsonb_array_elements(history) e), meeting_date = $2 WHERE id = $1`, [id, inDays(1)]);
+    await db.query(`UPDATE mtg_meetings SET history = (SELECT jsonb_agg(e) FROM jsonb_array_elements(history) e WHERE e->>'action' <> 'notify-remind') WHERE id = $1`, [id]);
+    expect(await notifier.remind(inDays(0), 23)).toBe(0);
+    expect(await notifier.remind(inDays(0), 10)).toBe(1);
+    expect(await notifier.remind(inDays(0), 10)).toBe(0);
+    expect((await outbox(m.refNo)).filter((r) => r.kind === 'meeting-meetingReminder').map((r) => r.to).sort()).toEqual(['manager@test.org', 'reem@outside.test']);
+
+    // الانعقاد ثم إصدار المحضر: طلب التوقيع للموظف، ورابط ورمز في رسالتين للخارجي صاحب البريد، ومن لا وسيلة له يبقى للرابط اليدوي
+    await http.post(`${M}/m/${id}/start`).set(as(tok.admin)).expect(201);
+    m = (await http.get(`${M}/m/${id}`).set(as(tok.admin)).expect(200)).body;
+    await http.put(`${M}/m/${id}/attendance`).set(as(tok.admin)).send({ rows: m.attendees.map((a: { id: string }) => ({ id: a.id, attendance: 'present' })) }).expect(200);
+    const it0 = m.agenda[0];
+    await http.put(`${M}/m/${id}/items/${it0.id}/discussion`).set(as(tok.admin)).send({ discussion: 'ناقشت اللجنة الميزانية', status: 'discussed' }).expect(200);
+    await http.post(`${M}/m/${id}/items/${it0.id}/recommendations`).set(as(tok.admin)).send({ kind: 'recommendation', text: 'إعداد تقرير الانحرافات الشهري', ownerUserId: uid.manager, dueDate: inDays(10) }).expect(201);
+    await http.post(`${M}/m/${id}/end`).set(as(tok.admin)).expect(201);
+    const [{ t0 }] = await db.query('SELECT clock_timestamp() AS t0');
+    m = (await http.post(`${M}/m/${id}/minutes/issue`).set(as(tok.admin)).expect(201)).body;
+    expect(m.history.map((h: { action: string }) => h.action)).toContain('notify-sign');
+    const reem = m.attendees.find((a: { name: string }) => a.name === 'أ. ريم الخارجية');
+    const badr = m.attendees.find((a: { name: string }) => a.name === 'أ. بدر بلا بريد');
+    expect(reem.hasSignLink).toBe(true);
+    expect(badr.hasSignLink).toBe(false);
+    const mails = await db.query(`SELECT to_email AS "to", kind, text FROM mail_outbox WHERE kind IN ('meeting-sign-link', 'meeting-sign-code', 'meeting-minutesSign') AND created_at >= $1 ORDER BY created_at`, [t0]);
+    expect(mails.map((r: { kind: string; to: string }) => `${r.kind}:${r.to}`)).toEqual(['meeting-minutesSign:manager@test.org', 'meeting-sign-link:reem@outside.test', 'meeting-sign-code:reem@outside.test']);
+    const linkMail = mails.find((r: { kind: string }) => r.kind === 'meeting-sign-link');
+    const codeMail = mails.find((r: { kind: string }) => r.kind === 'meeting-sign-code');
+    expect(linkMail.text).not.toMatch(/رمز التحقق لتوقيع محضر .* هو/);
+    const token = /\/minutes\/sign\/([A-Za-z0-9_-]+)/.exec(linkMail.text)![1];
+    const code = /هو: (\d{6})/.exec(codeMail.text)![1];
+    await http.post(`/api/public/minutes/sign/${token}`).send({ decision: 'sign', code }).expect(201);
+
+    // التذكير قبل انتهاء مهلة التوقيع لمن لم يوقع (مرة واحدة)
+    await db.query(`UPDATE mtg_meetings SET sign_deadline = $2 WHERE id = $1`, [id, inDays(1)]);
+    expect(await notifier.remind(inDays(0), 10)).toBe(1);
+    expect(await notifier.remind(inDays(0), 10)).toBe(0);
+    expect((await outbox(m.refNo)).filter((r) => r.kind === 'meeting-meetingReminder')).toHaveLength(3);
+
+    // يكتمل التوقيع (الموظف بكلمة المرور، ومن لا بريد له برابط يدوي) فتصبح التوصية مهمة
+    await http.post(`${M}/m/${id}/minutes/sign`).set(as(tok.manager)).send({ decision: 'sign', password: 'manager-Pass123' }).expect(201);
+    const manual = (await http.post(`${M}/m/${id}/minutes/sign-link/${badr.id}`).set(as(tok.admin)).expect(201)).body;
+    await http.post(`/api/public/minutes/sign/${manual.url.split('/minutes/sign/')[1]}`).send({ decision: 'sign', code: manual.code }).expect(201);
+    m = (await http.get(`${M}/m/${id}`).set(as(tok.admin)).expect(200)).body;
+    expect(m.status).toBe('adopted');
+    const taskId = m.agenda[0].recommendations[0].taskId;
+
+    // الاجتماع التالي للجهة نفسها يعرض التوصية المفتوحة في المتابعة، ويثبتها في المحضر عند إصداره
+    const next = (await http.post(M).set(as(tok.admin)).send({ ...plan, title: 'اجتماع اللجنة المالية الثاني', meetingDate: inDays(3) }).expect(201)).body;
+    expect(next.followUp).toHaveLength(1);
+    expect(next.followUp[0]).toMatchObject({ taskId, text: 'إعداد تقرير الانحرافات الشهري', status: 'open', overdue: false });
+    // التوصية نفسها في سجل القرارات
+    const other = (await http.get(`${M}/decisions`).set(as(tok.admin)).expect(200)).body;
+    expect(other.some((d: { taskId: string }) => d.taskId === taskId)).toBe(true);
+    await http.post(`${M}/m/${next.id}/submit`).set(as(tok.admin)).expect(201);
+    await http.post(`${M}/m/${next.id}/start`).set(as(tok.admin)).expect(201);
+    const n2 = (await http.get(`${M}/m/${next.id}`).set(as(tok.admin)).expect(200)).body;
+    await http.put(`${M}/m/${next.id}/attendance`).set(as(tok.admin)).send({ rows: n2.attendees.map((a: { id: string }) => ({ id: a.id, attendance: 'present' })) }).expect(200);
+    await http.put(`${M}/m/${next.id}/items/${n2.agenda[0].id}/discussion`).set(as(tok.admin)).send({ discussion: 'تابعت اللجنة التقرير', status: 'discussed' }).expect(200);
+    await http.post(`${M}/m/${next.id}/end`).set(as(tok.admin)).expect(201);
+    await http.post(`${M}/m/${next.id}/minutes/issue`).set(as(tok.admin)).expect(201);
+    const printed = (await http.get(`${M}/m/${next.id}/minutes/print`).set(as(tok.admin)).expect(200)).body;
+    expect(printed.minutes.followUp).toEqual([expect.objectContaining({ text: 'إعداد تقرير الانحرافات الشهري', status: 'لم يبدأ', refNo: m.refNo })]);
+
+    // إيقاف الإشعارات من الإعدادات: لا دعوات، والإلغاء لا يُرسل لمن لم تصله دعوة
+    const st = (await http.get(`${M}/settings`).set(as(tok.admin)).expect(200)).body;
+    expect(st).toMatchObject({ notifyEnabled: true, remindDays: 1, signRemind: true });
+    await http.put(`${M}/settings`).set(as(tok.outsider)).send({ ...st, notifyEnabled: false }).expect(403);
+    await http.put(`${M}/settings`).set(as(tok.admin)).send({ ...st, notifyEnabled: false }).expect(200);
+    const quiet = (await http.post(M).set(as(tok.admin)).send({ ...plan, title: 'اجتماع بلا إشعارات', meetingDate: inDays(5) }).expect(201)).body;
+    const q2 = (await http.post(`${M}/m/${quiet.id}/submit`).set(as(tok.admin)).expect(201)).body;
+    expect(q2.history.map((h: { action: string }) => h.action)).not.toContain('notify-invite');
+    await http.put(`${M}/settings`).set(as(tok.admin)).send({ ...st, notifyEnabled: true }).expect(200);
+    await http.post(`${M}/m/${quiet.id}/cancel`).set(as(tok.admin)).send({ note: 'تأجيل' }).expect(201);
+    expect(await kinds(quiet.refNo)).toEqual([]);
   });
 });

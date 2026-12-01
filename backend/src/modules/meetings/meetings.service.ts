@@ -11,6 +11,7 @@ import {
   ATT_AR, KIND_AR, KIND_PREFIX, MODE_AR, MeetingsCore, ROLE_AR, RSVP_AR, SIGN_AR, STATUS_AR, TYPE_AR, today,
 } from './meetings-core.service';
 import { MEETINGS_PERMISSIONS as P } from './meetings.manifest';
+import { MeetingsNotifier } from './meetings.notify';
 import { BodyMember, HistoryEntry, MtgAgendaItem, MtgAttendee, MtgBody, MtgMeeting, MtgRecommendation } from './entities/meetings.entity';
 
 const bad = (m: string): never => {
@@ -26,7 +27,14 @@ const ROLE_ORDER: Record<string, number> = { chair: 0, vice: 1, secretary: 2, ra
  */
 @Injectable()
 export class MeetingsService {
-  constructor(private readonly db: DataSource, private readonly core: MeetingsCore, private readonly files: FileStore) {}
+  constructor(private readonly db: DataSource, private readonly core: MeetingsCore, private readonly files: FileStore, private readonly notifier: MeetingsNotifier) {}
+
+  /** بعد تنفيذ الإجراء: يرسل الإشعار (لا يفشل الإجراء بسببه) ثم يعيد الاجتماع بسجله المحدث */
+  private async thenNotify(actor: OrgUser, id: string, reason: 'invite' | 'reschedule' | 'cancel' | null) {
+    if (!reason) return this.get(actor, id);
+    await this.notifier.invite(actor.organizationId, id, reason);
+    return this.get(actor, id);
+  }
 
   // ---------------- الجهات ----------------
 
@@ -191,7 +199,12 @@ export class MeetingsService {
     const voting = attendees.filter((a) => !a.isGuest && a.voting);
     const votingPresent = voting.filter((a) => a.attendance && PRESENT.includes(a.attendance)).length;
     const names = await this.userNames(org, [body.approverUserId, body.secretaryUserId]);
+    // متابعة التوصيات السابقة: حية حتى إصدار المحضر، ثم كما جُمدت فيه
+    const followUp = ['draft', 'pending_approval', 'scheduled', 'in_progress', 'held'].includes(m.status)
+      ? await this.followUp(this.db.manager, m)
+      : ((m.minutesSnapshot as { followUp?: unknown[] } | null)?.followUp ?? []);
     return {
+      followUp,
       id: m.id, refNo: m.refNo, title: m.title, kind: m.kind, kindLabel: KIND_AR[m.kind], meetingType: m.meetingType, typeLabel: TYPE_AR[m.meetingType],
       mode: m.mode, modeLabel: MODE_AR[m.mode], location: m.location, onlineLink: m.onlineLink, date: m.meetingDate, startTime: m.startTime, endTime: m.endTime,
       objectives: m.objectives, isConfidential: m.isConfidential, status: m.status, statusLabel: STATUS_AR[m.status],
@@ -290,8 +303,9 @@ export class MeetingsService {
     return this.get(actor, id);
   }
 
-  updatePlan(actor: OrgUser, id: string, dto: MeetingDto) {
-    return this.mutate(actor, id, async (em, { m }) => {
+  async updatePlan(actor: OrgUser, id: string, dto: MeetingDto) {
+    let rescheduled = false;
+    await this.mutate(actor, id, async (em, { m }) => {
       if (!['draft', 'pending_approval', 'scheduled'].includes(m.status)) throw new ConflictException('لا تتغير خطة اجتماع بعد انعقاده');
       this.checkPlan(dto);
       const moved = m.meetingDate !== dto.meetingDate || m.startTime !== dto.startTime;
@@ -303,8 +317,10 @@ export class MeetingsService {
         // تغيير الموعد بعد إرسال الدعوات: تُعاد الدعوات ويطلب تأكيد الحضور من جديد
         await em.getRepository(MtgAttendee).update({ meetingId: m.id }, { rsvp: 'pending', rsvpNote: null, rsvpAt: null });
         m.history.push(this.hist(actor, 'reschedule', `${dto.meetingDate} ${dto.startTime}`));
+        rescheduled = true;
       } else m.history.push(this.hist(actor, 'update'));
     });
+    return this.thenNotify(actor, id, rescheduled ? 'reschedule' : null);
   }
 
   addGuest(actor: OrgUser, id: string, dto: GuestDto) {
@@ -327,8 +343,8 @@ export class MeetingsService {
   }
 
   /** رفع الخطة للاعتماد. تعتمد مباشرة إن كان المنظم هو المعتمد، أو كان اجتماع فريق عمل بلا معتمد محدد */
-  submit(actor: OrgUser, id: string) {
-    return this.mutate(actor, id, async (em, { m, body, attendees }) => {
+  async submit(actor: OrgUser, id: string) {
+    const r = await this.mutate(actor, id, async (em, { m, body, attendees }) => {
       if (m.status !== 'draft') throw new ConflictException('الخطة مرفوعة بالفعل');
       if (!attendees.length) bad('أضف المدعوين أولًا (أعضاء الجهة أو ضيوفًا)');
       if (!(await em.getRepository(MtgAgendaItem).count({ where: { meetingId: m.id } }))) bad('أضف بندًا واحدًا على الأقل في جدول الأعمال');
@@ -337,6 +353,7 @@ export class MeetingsService {
       if (this.core.canApprove(actor, body) || (body.kind === 'team' && !body.approverUserId)) this.approve(actor, m, attendees, em, 'اعتماد مباشر');
       else m.status = 'pending_approval';
     });
+    return this.thenNotify(actor, id, r.status === 'scheduled' ? 'invite' : null);
   }
 
   private approve(actor: OrgUser, m: MtgMeeting, attendees: MtgAttendee[], em: EntityManager, note: string | null) {
@@ -346,8 +363,8 @@ export class MeetingsService {
     void em;
   }
 
-  decide(actor: OrgUser, id: string, dto: DecisionDto) {
-    return this.mutate(actor, id, (em, { m, body, attendees }) => {
+  async decide(actor: OrgUser, id: string, dto: DecisionDto) {
+    await this.mutate(actor, id, (em, { m, body, attendees }) => {
       if (m.status !== 'pending_approval') throw new ConflictException('الاجتماع ليس بانتظار الاعتماد');
       if (!this.core.canApprove(actor, body)) throw new ForbiddenException('اعتماد خطط اجتماعات هذه الجهة لمعتمدها');
       if (dto.decision === 'approve') this.approve(actor, m, attendees, em, dto.note ?? null);
@@ -357,6 +374,7 @@ export class MeetingsService {
         m.history.push(this.hist(actor, 'return', dto.note));
       }
     }, false);
+    return this.thenNotify(actor, id, dto.decision === 'approve' ? 'invite' : null);
   }
 
   /** رد المدعو على الدعوة */
@@ -369,12 +387,15 @@ export class MeetingsService {
     }, false);
   }
 
-  cancel(actor: OrgUser, id: string, dto: NoteDto) {
-    return this.mutate(actor, id, (_em, { m }) => {
+  async cancel(actor: OrgUser, id: string, dto: NoteDto) {
+    let wasScheduled = false;
+    await this.mutate(actor, id, (_em, { m }) => {
       if (!['draft', 'pending_approval', 'scheduled'].includes(m.status)) throw new ConflictException('لا يُلغى اجتماع بعد انعقاده');
+      wasScheduled = m.status === 'scheduled';
       m.status = 'cancelled';
       m.history.push(this.hist(actor, 'cancel', dto.note));
     });
+    return this.thenNotify(actor, id, wasScheduled ? 'cancel' : null);
   }
 
   // ---------------- الانعقاد ----------------
@@ -538,6 +559,42 @@ export class MeetingsService {
     const f = fileId === 'wet' ? m.wetCopy : m.attachments.find((a) => a.id === fileId);
     if (!f) this.core.notFound('الملف');
     return { doc: { mimeType: f!.mime, fileName: f!.name }, stream: this.files.open(f!.key) };
+  }
+
+  // ---------------- متابعة توصيات الاجتماعات السابقة ----------------
+
+  /**
+   * توصيات وقرارات الاجتماعات السابقة للجهة نفسها (محاضرها معتمدة) التي صارت مهامًا: المفتوحة والمتأخرة،
+   * وما أُنجز منذ آخر اجتماع سابق. لا تظهر توصيات اجتماع سري في اجتماع غير سري.
+   */
+  async followUp(em: EntityManager, m: MtgMeeting) {
+    const org = m.organizationId;
+    const [prev] = await em.query(
+      `SELECT MAX(meeting_date)::text AS d FROM mtg_meetings WHERE organization_id = $1 AND body_id = $2 AND id <> $3 AND minutes_status = 'adopted' AND meeting_date <= $4`,
+      [org, m.bodyId, m.id, m.meetingDate],
+    );
+    if (!prev?.d) return [];
+    const rows: Record<string, any>[] = await em.query(
+      `SELECT r.id, r.kind, r.seq, r.text, r.owner_name, r.task_id, r.task_ref, t.status, t.progress, t.due_date::text AS due, t.completed_at,
+              pm.id AS meeting_id, pm.ref_no, pm.meeting_date::text AS date, i.seq AS item_seq
+         FROM mtg_recommendations r
+         JOIN mtg_meetings pm ON pm.id = r.meeting_id AND pm.organization_id = $1
+         JOIN mtg_agenda_items i ON i.id = r.item_id AND i.organization_id = $1
+         JOIN comms_tasks t ON t.id = r.task_id AND t.organization_id = $1
+        WHERE r.organization_id = $1 AND pm.body_id = $2 AND pm.id <> $3 AND pm.minutes_status = 'adopted' AND pm.meeting_date <= $4
+          AND ($5::boolean OR NOT pm.is_confidential)
+          AND (t.status IN ('open', 'in_progress') OR (t.status = 'done' AND t.completed_at >= $6::date))
+        ORDER BY pm.meeting_date, r.seq LIMIT 200`,
+      [org, m.bodyId, m.id, m.meetingDate, m.isConfidential, prev.d],
+    );
+    const ref = m.meetingDate < today() ? m.meetingDate : today();
+    const TASK_STATUS: Record<string, string> = { open: 'لم يبدأ', in_progress: 'قيد التنفيذ', done: 'منجز' };
+    return rows.map((r) => ({
+      id: r.id as string, kind: r.kind === 'decision' ? 'قرار' : 'توصية', seq: `${r.item_seq}.${r.seq}`, text: r.text as string, owner: r.owner_name as string | null,
+      meetingId: r.meeting_id as string, refNo: r.ref_no as string, date: r.date as string,
+      taskId: r.task_id as string, taskRef: r.task_ref as string | null, status: r.status as string, statusLabel: TASK_STATUS[r.status] ?? r.status,
+      progress: Number(r.progress ?? 0), dueDate: r.due as string, overdue: r.status !== 'done' && r.due < ref,
+    }));
   }
 
   // ---------------- سجل القرارات ----------------

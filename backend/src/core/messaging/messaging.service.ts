@@ -89,6 +89,18 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     return { channel: 'off', template: null, ...(s.events?.[e] ?? {}) };
   }
 
+  /** هل يصل إشعار هذا الحدث للجمعية الآن (القناة مختارة وجاهزة وقالب الواتساب محدد)؟ */
+  async ready(org: string, event: MessagingEvent) {
+    try {
+      const s = await this.row(org);
+      const e = this.eventSetting(s, event);
+      if (e.channel === 'off' || this.channelProblem(s, e.channel)) return false;
+      return e.channel === 'sms' || !!e.template;
+    } catch {
+      return false;
+    }
+  }
+
   /** ما الذي ينقص لتشغيل القناة (null = جاهزة) */
   private channelProblem(s: OrgMessagingSettings, channel: Channel): string | null {
     if (channel === 'sms') {

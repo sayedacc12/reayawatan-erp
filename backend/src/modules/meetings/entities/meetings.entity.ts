@@ -43,6 +43,18 @@ export class MtgSettings {
   @Column({ name: 'minutes_footer', type: 'varchar', length: 1000, nullable: true })
   minutesFooter!: string | null;
 
+  /** إرسال الدعوات وتعديل الموعد والإلغاء وطلبات التوقيع بالبريد (والنصية أو الواتساب إن فُعّلت في إعدادات الرسائل) */
+  @Column({ name: 'notify_enabled', type: 'boolean', default: true })
+  notifyEnabled!: boolean;
+
+  /** التذكير قبل الاجتماع بعدد أيام (0 = بلا تذكير) */
+  @Column({ name: 'remind_days', type: 'int', default: 1 })
+  remindDays!: number;
+
+  /** التذكير بالتوقيع قبل انتهاء مهلته بيوم */
+  @Column({ name: 'sign_remind', type: 'boolean', default: true })
+  signRemind!: boolean;
+
   /** عدادات الترقيم: {"BRD-2026": 4} */
   @Column({ type: 'jsonb', default: () => `'{}'` })
   counters!: Record<string, number>;

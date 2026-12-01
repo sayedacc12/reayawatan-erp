@@ -17,6 +17,18 @@ export const MESSAGING_EVENTS = {
     /** متغيرات قالب واتساب بالترتيب: {{1}} {{2}} {{3}} */
     params: ['اسم المستفيد', 'رقم الطلب', 'الحالة'],
   },
+  meetingInvite: {
+    name: 'دعوات الاجتماعات وتغيير موعدها أو إلغاؤها',
+    params: ['اسم المدعو', 'عنوان الاجتماع', 'الموعد أو التغيير'],
+  },
+  meetingReminder: {
+    name: 'التذكير بالاجتماع وبمهلة توقيع المحضر',
+    params: ['اسم المدعو', 'عنوان الاجتماع', 'الموعد أو آخر موعد للتوقيع'],
+  },
+  minutesSign: {
+    name: 'رابط توقيع المحضر ورمز التحقق لمن هو خارج النظام (كل منهما في رسالة)',
+    params: ['اسم الحاضر', 'عنوان الاجتماع', 'رابط التوقيع أو رمز التحقق'],
+  },
 } as const;
 export type MessagingEvent = keyof typeof MESSAGING_EVENTS;
 export type EventChannel = 'off' | Channel;

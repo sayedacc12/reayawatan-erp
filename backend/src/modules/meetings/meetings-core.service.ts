@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash, randomBytes, randomInt } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { CommsCore } from '../comms/comms-core.service';
@@ -7,6 +8,22 @@ import { KIND_READ, MEETINGS_PERMISSIONS as P } from './meetings.manifest';
 
 export const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
 export const addDays = (d: string, n: number) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
+
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/**
+ * رابط توقيع شخصي ورمز تحقق من 6 أرقام لحاضر من خارج النظام. لا يُحفظ إلا بصمتاهما،
+ * وصلاحية الرابط حتى نهاية مهلة التوقيع (أو 7 أيام إن لم تحدد).
+ */
+export function signCredentials(attendeeId: string, signDeadline: string | null) {
+  const token = randomBytes(24).toString('base64url');
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const exp = new Date(`${signDeadline ?? addDays(today(), 7)}T23:59:59+03:00`);
+  return {
+    token, code,
+    fields: { signTokenHash: sha(token), signCodeHash: sha(`${attendeeId}:${code}`), signLinkExpires: exp, signFailures: 0, signLockedUntil: null },
+  };
+}
 
 export const KIND_AR: Record<string, string> = { general_assembly: 'الجمعية العمومية', board: 'مجلس الإدارة', committee: 'اللجان المتخصصة', team: 'فرق العمل' };
 export const KIND_PREFIX: Record<string, string> = { general_assembly: 'GA', board: 'BRD', committee: 'CMT', team: 'TM' };

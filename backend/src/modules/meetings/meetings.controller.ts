@@ -61,14 +61,22 @@ export class MeetingsController {
   @RequirePermissions(P.settings)
   async settings(@CurrentOrgUser() a: OrgUser) {
     const s = await this.core.settings(a.organizationId);
-    return { signDays: s.signDays, taskDays: s.taskDays, defaultQuorum: s.defaultQuorum, minutesFooter: s.minutesFooter };
+    return {
+      signDays: s.signDays, taskDays: s.taskDays, defaultQuorum: s.defaultQuorum, minutesFooter: s.minutesFooter,
+      notifyEnabled: s.notifyEnabled, remindDays: s.remindDays, signRemind: s.signRemind,
+    };
   }
 
   @Put('settings')
   @RequirePermissions(P.settings)
   async saveSettings(@CurrentOrgUser() a: OrgUser, @Body() dto: SettingsDto) {
     await this.core.settings(a.organizationId);
-    await this.db.getRepository(MtgSettings).update({ organizationId: a.organizationId }, { signDays: dto.signDays, taskDays: dto.taskDays, defaultQuorum: dto.defaultQuorum, minutesFooter: dto.minutesFooter ?? null });
+    await this.db.getRepository(MtgSettings).update({ organizationId: a.organizationId }, {
+      signDays: dto.signDays, taskDays: dto.taskDays, defaultQuorum: dto.defaultQuorum, minutesFooter: dto.minutesFooter ?? null,
+      ...(dto.notifyEnabled !== undefined ? { notifyEnabled: dto.notifyEnabled } : {}),
+      ...(dto.remindDays !== undefined ? { remindDays: dto.remindDays } : {}),
+      ...(dto.signRemind !== undefined ? { signRemind: dto.signRemind } : {}),
+    });
     return this.settings(a);
   }
 
