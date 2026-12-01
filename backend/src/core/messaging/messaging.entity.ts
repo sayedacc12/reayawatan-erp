@@ -83,7 +83,7 @@ export class OrgMessagingSettings {
 
   /** سجل تغييرات الإعدادات (من غيّر ماذا ومتى). لا يحوي أي سر: يُسجَّل فقط أن المفتاح استُبدل أو حُذف */
   @Column({ type: 'jsonb', default: () => `'[]'` })
-  history!: { at: string; by: string; byId: string; changes: Record<string, { from: unknown; to: unknown }>; secrets: string[] }[];
+  history!: { at: string; by: string; byId: string; changes: Record<string, { from: unknown; to: unknown }>; secrets: string[]; note?: string }[];
 
   @Column({ name: 'updated_by_name', type: 'varchar', length: 200, nullable: true })
   updatedByName!: string | null;
@@ -172,4 +172,77 @@ export class OutboundMessage {
   createdAt!: Date;
 }
 
-export const MESSAGING_ENTITIES = [OrgMessagingSettings, OutboundMessage];
+/**
+ * نموذج رسالة تكتبه الجمعية: نص فيه خانات تُملأ تلقائيًا مثل {اسم المستفيد}.
+ * للواتساب يُربط النموذج بقالب معتمد من Meta، ومتغيراته {{1}} {{2}} ... هي الخانات بترتيب ظهورها في النص.
+ */
+@Entity('message_templates')
+@Index('IDX_message_templates_org', ['organizationId', 'name'])
+export class MessageTemplate {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ length: 120 })
+  name!: string;
+
+  @Column({ type: 'text' })
+  body!: string;
+
+  /** اسم قالب واتساب المعتمد ولغته (اختياري) */
+  @Column({ name: 'wa_name', type: 'varchar', length: 512, nullable: true })
+  waName!: string | null;
+
+  @Column({ name: 'wa_language', type: 'varchar', length: 10, nullable: true })
+  waLanguage!: string | null;
+
+  @Column({ name: 'is_active', default: true })
+  isActive!: boolean;
+
+  @Column({ name: 'updated_by_name', type: 'varchar', length: 200, nullable: true })
+  updatedByName!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/** قاعدة إرسال: عند حدث معين (وعند مرحلة معينة إن لزم) يُرسل نموذج معين بقناة معينة */
+@Entity('message_rules')
+@Index('IDX_message_rules_event', ['organizationId', 'event'])
+export class MessageRule {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  /** رمز الحدث، مثل beneficiaryRequest.approved */
+  @Column({ type: 'varchar', length: 60 })
+  event!: string;
+
+  /** المرحلة (لحدث «الوصول إلى مرحلة» فقط) */
+  @Column({ name: 'stage_id', type: 'uuid', nullable: true })
+  stageId!: string | null;
+
+  @Column({ name: 'template_id', type: 'uuid' })
+  templateId!: string;
+
+  @Column({ type: 'varchar', length: 10 })
+  channel!: Channel;
+
+  @Column({ name: 'is_active', default: true })
+  isActive!: boolean;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200, nullable: true })
+  createdByName!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+export const MESSAGING_ENTITIES = [OrgMessagingSettings, OutboundMessage, MessageTemplate, MessageRule];

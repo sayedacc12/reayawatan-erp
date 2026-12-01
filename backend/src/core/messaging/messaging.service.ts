@@ -231,19 +231,21 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
   }
 
   /** رسالة يدوية من موظف */
-  async send(actor: OrgUser, dto: SendMessageDto) {
+  async send(actor: OrgUser, dto: SendMessageDto, prepared?: { text: string; template?: WaTemplate & { params: string[] } }) {
     const to = toIntlPhone(dto.to);
     if (!to) throw new BadRequestException('رقم الجوال غير صحيح: جوال سعودي يبدأ بـ 05، أو رقم دولي يبدأ بـ +');
     if (dto.channel === 'sms' && !to.startsWith('966')) throw new BadRequestException('الرسائل النصية للجوالات السعودية فقط. للأرقام الدولية استخدم الواتساب');
     const s = await this.row(actor.organizationId);
     const problem = this.channelProblem(s, dto.channel);
     if (problem) throw new BadRequestException(problem);
-    if (dto.channel === 'whatsapp' && !s.waGeneralTemplate) {
+    if (dto.channel === 'whatsapp' && !s.waGeneralTemplate && !prepared?.template) {
       throw new BadRequestException('لإرسال واتساب يدويًا حدّد «القالب العام» في إعدادات الرسائل: قالب معتمد من Meta فيه متغير واحد {{1}}');
     }
     const row = await this.queue({
-      organizationId: actor.organizationId, channel: dto.channel, to, toName: dto.toName, body: dto.body.trim(),
-      kind: 'manual', createdBy: { id: actor.id, name: actor.fullName },
+      organizationId: actor.organizationId, channel: dto.channel, to, toName: dto.toName,
+      // عند الإرسال بقالب واتساب معتمد يُسجل نص النموذج الفعلي، لا النص المرسل من المتصفح
+      body: dto.channel === 'whatsapp' && prepared?.template ? prepared.text : dto.body.trim(),
+      template: dto.channel === 'whatsapp' ? prepared?.template : undefined, kind: 'manual', createdBy: { id: actor.id, name: actor.fullName },
     });
     return this.present(row!);
   }

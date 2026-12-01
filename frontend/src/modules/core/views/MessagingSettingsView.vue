@@ -7,6 +7,8 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../../../api';
 import { useToast } from '../../../stores/toast';
+import MessageTemplatesPane from '../components/MessageTemplatesPane.vue';
+import MessageRulesPane from '../components/MessageRulesPane.vue';
 
 type Channel = 'sms' | 'whatsapp';
 interface WaTemplate { name: string; language: string }
@@ -19,7 +21,7 @@ interface Settings {
   events: Record<string, EventSetting>;
   smsReady: boolean; waReady: boolean; waManualReady: boolean;
   updatedByName: string | null; updatedAt: string;
-  history: { at: string; by: string; changes: Record<string, unknown>; secrets: string[] }[];
+  history: { at: string; by: string; changes: Record<string, unknown>; secrets: string[]; note?: string }[];
   usage: { smsSent: number; smsSegments: number; waSent: number; failed: number; sentLast24h: number };
   providers: { code: string; name: string }[];
   eventsCatalog: { code: string; name: string; params: string[] }[];
@@ -125,11 +127,16 @@ const FIELD: Record<string, string> = {
   dailyLimit: 'الحد اليومي', events: 'الإشعارات التلقائية',
   smsKeyReplaced: 'استُبدل مفتاح المزود', smsKeyCleared: 'حُذف مفتاح المزود', waTokenReplaced: 'استُبدل رمز واتساب', waTokenCleared: 'حُذف رمز واتساب',
 };
-const historyText = (h: Settings['history'][number]) => [
+const historyText = (h: Settings['history'][number]) => h.note ?? [
   ...Object.keys(h.changes).filter((k) => k !== 'smsKey' && k !== 'waToken').map((k) => FIELD[k] ?? k),
   ...h.secrets.map((k) => FIELD[k] ?? k),
 ].join('، ');
 const showHistory = ref(false);
+type Tab = 'connect' | 'templates' | 'rules';
+const tab = ref<Tab>('connect');
+const TABS: [Tab, string][] = [['connect', 'الربط بالمزود'], ['templates', 'النماذج'], ['rules', 'قواعد الإرسال']];
+/** الإشعار القديم الثابت: يظهر فقط إن كانت الجمعية فعّلته، لتستطيع إيقافه بعد إضافة قواعدها */
+const legacyOn = computed(() => !!s.value && Object.values(s.value.events).some((e) => e.channel !== 'off'));
 const unsaved = computed(() => !!s.value && (form.smsSecret || form.waToken));
 const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
 </script>
@@ -154,6 +161,14 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
         <div class="card stat" :class="{ warn: s.usage.failed }"><b>{{ s.usage.failed }}</b><span>لم تُرسل هذا الشهر</span></div>
       </div>
 
+      <nav class="tabs" role="tablist">
+        <button v-for="[k, label] in TABS" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="['tab', { on: tab === k }]" @click="tab = k">{{ label }}</button>
+      </nav>
+
+      <MessageTemplatesPane v-if="tab === 'templates'" :wa-ready="s.waReady" @changed="load" />
+      <MessageRulesPane v-else-if="tab === 'rules'" :sms-ready="s.smsReady" :wa-ready="s.waReady" @changed="load" />
+
+      <template v-else>
       <div v-if="formError" class="alert alert-error">{{ formError }}</div>
 
       <form @submit.prevent="save">
@@ -223,9 +238,9 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
           <label class="check"><input v-model="form.waEnabled" type="checkbox" /> تفعيل الإرسال بالواتساب</label>
         </section>
 
-        <section class="card msg-card">
-          <h2>الإشعارات التلقائية</h2>
-          <p class="muted small">رسائل يرسلها النظام بنفسه عند حدث معين. اختر لكل إشعار طريقة إرساله أو أوقفه.</p>
+        <section v-if="legacyOn" class="card msg-card">
+          <h2>الإشعار الافتراضي القديم</h2>
+          <p class="muted small">إشعار بنص ثابت فعّلته سابقًا. يتوقف تلقائيًا عن أي حدث تضيف له قاعدة في تبويب «قواعد الإرسال»، ويمكنك إيقافه من هنا.</p>
           <div v-for="e in s.eventsCatalog" :key="e.code" class="event-row">
             <div class="event-name">{{ e.name }}</div>
             <select v-model="form.events[e.code].channel" class="input">
@@ -273,6 +288,7 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
           <li v-for="h in s.history" :key="h.at"><b>{{ h.by }}</b> <span class="muted small">{{ fmt(h.at) }}</span><div class="small">{{ historyText(h) }}</div></li>
         </ul>
       </section>
+      </template>
     </template>
   </div>
 </template>
@@ -292,6 +308,9 @@ const fmt = (d: string) => new Date(d).toLocaleString('ar-SA', { dateStyle: 'med
 .event-row .full { grid-column: 1 / -1; }
 .event-name { font-weight: 600; }
 .save-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 18px; flex-wrap: wrap; }
+.tab { background: none; border: 0; padding: 10px 16px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tab.on { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
 .history { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .history li { border-top: 1px solid var(--border); padding-top: 8px; }
 .test-row { display: flex; gap: 10px; flex-wrap: wrap; }

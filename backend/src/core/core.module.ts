@@ -54,6 +54,7 @@ import { isSingleCompany } from './company';
 import { MessagingController } from './messaging/messaging.controller';
 import { MESSAGING_ENTITIES } from './messaging/messaging.entity';
 import { MessagingService } from './messaging/messaging.service';
+import { MessageRulesService } from './messaging/message-rules.service';
 
 /**
  * وحدة الأساس: الدخول الموحد، المستخدمون، الأدوار، الصلاحيات، وسجل الوحدات.
@@ -78,9 +79,9 @@ import { MessagingService } from './messaging/messaging.service';
   ],
   providers: [
     AuthService, PasswordResetService, CoreTasks, PermissionResolver, ModuleCatalogService, RolesService, UsersService, AssignmentsService, OrganizationsService, BootstrapService,
-    FileStore, ContractsService, ApplicationsService, SubscriptionReportsService, SupportService, SupportDeskService, LookupsService, SubscriptionsReports, SupportReports, IdentityService, SiteService, OnboardingService, LifecycleService, MailService, MessagingService,
+    FileStore, ContractsService, ApplicationsService, SubscriptionReportsService, SupportService, SupportDeskService, LookupsService, SubscriptionsReports, SupportReports, IdentityService, SiteService, OnboardingService, LifecycleService, MailService, MessagingService, MessageRulesService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [PasswordResetService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService, MessagingService],
+  exports: [PasswordResetService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService, MessagingService, MessageRulesService],
 })
 export class CoreModule {}

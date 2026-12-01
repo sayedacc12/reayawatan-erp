@@ -14,7 +14,19 @@ const toast = useToast();
 const visible = computed(() => !!props.phone && session.can('core.messaging.send'));
 
 const open = ref(false);
-const status = ref<{ sms: boolean; whatsapp: boolean } | null>(null);
+const status = ref<{ sms: boolean; whatsapp: boolean; waGeneral: boolean } | null>(null);
+interface Option { id: string; name: string; body: string; hasWhatsapp: boolean }
+const options = ref<Option[]>([]);
+const orgName = ref('');
+const templateId = ref('');
+const picked = computed(() => options.value.find((o) => o.id === templateId.value) ?? null);
+/** واتساب بقالب النموذج المعتمد: النص ثابت كما اعتمدته Meta */
+const fixedWa = computed(() => channel.value === 'whatsapp' && !!picked.value?.hasWhatsapp);
+const waBlocked = computed(() => channel.value === 'whatsapp' && !fixedWa.value && !status.value?.waGeneral);
+function pick() {
+  if (!picked.value) return;
+  body.value = picked.value.body.replace(/\{\s*الاسم\s*\}/g, props.name ?? '').replace(/\{\s*اسم الجمعية\s*\}/g, orgName.value);
+}
 const channel = ref<'sms' | 'whatsapp'>('sms');
 const body = ref('');
 const error = ref('');
@@ -32,9 +44,16 @@ const segments = computed(() => {
 async function show() {
   error.value = '';
   body.value = props.name ? `السلام عليكم ${props.name}،\n` : '';
+  templateId.value = '';
   open.value = true;
   try {
-    status.value = await api<{ sms: boolean; whatsapp: boolean }>('/messaging/status');
+    const [st, opts] = await Promise.all([
+      api<{ sms: boolean; whatsapp: boolean; waGeneral: boolean }>('/messaging/status'),
+      api<{ orgName: string; items: Option[] }>('/messaging/template-options'),
+    ]);
+    status.value = st;
+    options.value = opts.items;
+    orgName.value = opts.orgName;
     if (!status.value.sms && status.value.whatsapp) channel.value = 'whatsapp';
   } catch (e) {
     error.value = (e as Error).message;
@@ -45,7 +64,7 @@ async function send() {
   error.value = '';
   sending.value = true;
   try {
-    await api('/messaging/send', { method: 'POST', json: { channel: channel.value, to: props.phone, toName: props.name ?? undefined, body: body.value.trim() } });
+    await api('/messaging/send', { method: 'POST', json: { channel: channel.value, to: props.phone, toName: props.name ?? undefined, body: body.value.trim(), ...(templateId.value ? { templateId: templateId.value } : {}) } });
     toast.success('أُضيفت الرسالة للإرسال، وتظهر نتيجتها في سجل الرسائل');
     open.value = false;
   } catch (e) {
@@ -73,14 +92,23 @@ async function send() {
             <label class="check"><input v-model="channel" type="radio" value="sms" :disabled="!status.sms" /> رسالة نصية</label>
             <label class="check"><input v-model="channel" type="radio" value="whatsapp" :disabled="!status.whatsapp" /> واتساب</label>
           </div>
+          <div v-if="options.length" class="field">
+            <label>نموذج جاهز (اختياري)</label>
+            <select v-model="templateId" class="input" @change="pick">
+              <option value="">بدون نموذج: أكتب الرسالة بنفسي</option>
+              <option v-for="o in options" :key="o.id" :value="o.id">{{ o.name }}</option>
+            </select>
+          </div>
           <div class="field">
             <label>نص الرسالة</label>
-            <textarea v-model="body" class="input" rows="5" maxlength="1000" required />
+            <textarea v-model="body" class="input" rows="5" maxlength="1000" required :readonly="fixedWa" />
             <small v-if="channel === 'sms'" class="muted">{{ [...body].length }} حرفًا · تُحتسب {{ segments }} {{ segments > 2 ? 'رسائل' : 'رسالة' }} من رصيد الجمعية</small>
+            <small v-else-if="fixedWa" class="muted">يُرسل بقالب واتساب المعتمد لهذا النموذج، فلا يمكن تعديل نصه هنا.</small>
+            <small v-else-if="waBlocked" class="muted warn">لإرسال نص حر بالواتساب يلزم «القالب العام» في الإعدادات، أو اختر نموذجًا مربوطًا بقالب واتساب.</small>
             <small v-else class="muted">تُرسل داخل القالب العام المعتمد للجمعية في واتساب.</small>
           </div>
           <div class="modal-actions">
-            <button class="btn btn-primary" :disabled="sending || !body.trim()">إرسال</button>
+            <button class="btn btn-primary" :disabled="sending || !body.trim() || waBlocked">إرسال</button>
             <button type="button" class="btn" @click="open = false">إلغاء</button>
           </div>
         </template>
@@ -93,4 +121,5 @@ async function send() {
 
 <style scoped>
 .send-msg .modal { color: var(--text); text-align: start; }
+.warn { color: var(--danger); }
 </style>

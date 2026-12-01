@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
+  IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { CHANNELS, Channel, MESSAGE_STATUSES, SMS_PROVIDERS, SmsProvider } from './messaging.entity';
 
@@ -86,6 +86,42 @@ export class SendMessageDto {
 
   @IsString() @MinLength(2, { message: 'اكتب نص الرسالة' }) @MaxLength(1000, { message: 'نص الرسالة لا يزيد على 1000 حرف' })
   body!: string;
+
+  /** نموذج مختار (للواتساب يُرسل قالبه المعتمد إن وُجد) */
+  @IsOptional() @IsUUID('all', { message: 'النموذج غير صحيح' })
+  templateId?: string;
+}
+
+export class MessageTemplateDto {
+  @IsString() @MinLength(2, { message: 'اكتب اسم النموذج' }) @MaxLength(120)
+  name!: string;
+
+  @IsString() @MinLength(2, { message: 'اكتب نص النموذج' }) @MaxLength(1000, { message: 'نص النموذج لا يزيد على 1000 حرف' })
+  body!: string;
+
+  @IsOptional() @IsString() @Matches(TEMPLATE_NAME, { message: 'اسم قالب واتساب بحروف إنجليزية صغيرة وأرقام وشرطة سفلية فقط' })
+  waName?: string | null;
+
+  @IsOptional() @IsString() @Matches(LANG, { message: 'رمز اللغة مثل ar أو en_US' })
+  waLanguage?: string | null;
+
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+export class MessageRuleDto {
+  @IsString() @MaxLength(60)
+  event!: string;
+
+  @IsOptional() @IsUUID('all', { message: 'المرحلة غير صحيحة' })
+  stageId?: string | null;
+
+  @IsUUID('all', { message: 'اختر النموذج' })
+  templateId!: string;
+
+  @IsIn([...CHANNELS], { message: 'اختر رسالة نصية أو واتساب' })
+  channel!: Channel;
+
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
 export class TestMessageDto {
