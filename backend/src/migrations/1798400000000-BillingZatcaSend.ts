@@ -4,8 +4,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * الفوترة المرحلة الثالثة: نتيجة إرسال كل مستند لمنصة «فاتورة» (التخليص والإبلاغ)، والنسخة المختومة بعد التخليص،
  * وعدد المحاولات وموعد التالية لطابور الإبلاغ، وفهرس جزئي للطابور. أعمدة جديدة فقط، وقابلة للتراجع.
  */
-export class BillingZatcaSend1795300000000 implements MigrationInterface {
-    name = 'BillingZatcaSend1795300000000'
+export class BillingZatcaSend1798400000000 implements MigrationInterface {
+    name = 'BillingZatcaSend1798400000000'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "bl_documents" ADD "zatca_response" jsonb`);

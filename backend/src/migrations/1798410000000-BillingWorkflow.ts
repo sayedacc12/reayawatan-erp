@@ -4,8 +4,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * دورة العملاء والفواتير الجديدة: شروط الدفع والأقساط وموظف المبيعات وحد الائتمان، ومتابعات التحصيل والتذكيرات،
  * وطلبات إعدام الديون، وعروض الأسعار، ومستهدفات المبيعات والتحصيل. جداول وأعمدة جديدة فقط بقيم افتراضية، وقابلة للتراجع.
  */
-export class BillingWorkflow1795310000000 implements MigrationInterface {
-    name = 'BillingWorkflow1795310000000'
+export class BillingWorkflow1798410000000 implements MigrationInterface {
+    name = 'BillingWorkflow1798410000000'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`CREATE TABLE "bl_followups" ("id" uuid NOT NULL DEFAULT gen_random_uuid(), "organization_id" uuid NOT NULL, "customer_id" uuid NOT NULL, "document_id" uuid, "kind" character varying(12) NOT NULL, "note" character varying(1000) NOT NULL, "promise_date" date, "promise_amount" numeric(16,2), "next_date" date, "done" boolean NOT NULL DEFAULT false, "created_by_id" uuid, "created_by_name" character varying(200) NOT NULL, "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(), CONSTRAINT "PK_ef92e1122e8f91f2fad2b1eb0a3" PRIMARY KEY ("id"))`);
