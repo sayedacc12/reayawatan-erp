@@ -1,4 +1,4 @@
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY . .
 ENV NODE_OPTIONS=--max-old-space-size=3072
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-alpine
+FROM node:25-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 # متصفح Chromium لتصدير التقارير بصيغة PDF (الخط العربي مضمّن داخل التقرير نفسه)
