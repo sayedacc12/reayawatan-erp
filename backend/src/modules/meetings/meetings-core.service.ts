@@ -16,7 +16,7 @@ export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
  * وصلاحية الرابط حتى نهاية مهلة التوقيع (أو 7 أيام إن لم تحدد).
  */
 export function signCredentials(attendeeId: string, signDeadline: string | null) {
-  const token = randomBytes(24).toString('base64url');
+  const token = randomBytes(32).toString('base64url');
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const exp = new Date(`${signDeadline ?? addDays(today(), 7)}T23:59:59+03:00`);
   return {
