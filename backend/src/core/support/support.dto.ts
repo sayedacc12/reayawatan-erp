@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { IsValidPassword } from '../validation';
 import { PLATFORM_ROLES, PlatformRole } from './support.manifest';
 import { CATEGORIES, Category, PRIORITIES, Priority, TICKET_STATUSES } from './sla';
@@ -145,8 +145,14 @@ export class CreateMemberDto {
   @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' })
   email!: string;
 
+  /** لا تُطلب عند اختيار كلمة مرور مؤقتة تُرسل لبريده */
+  @ValidateIf((o: CreateMemberDto) => !o.sendTempPassword)
   @IsValidPassword()
-  password!: string;
+  password?: string;
+
+  /** يُنشئ النظام كلمة مرور مؤقتة (24 ساعة، تُغيَّر عند أول دخول) ويرسلها إلى بريد العضو */
+  @IsOptional() @IsBoolean()
+  sendTempPassword?: boolean;
 
   @IsIn(PLATFORM_ROLES, { message: 'الدور غير صحيح' })
   role!: PlatformRole;

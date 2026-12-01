@@ -3,6 +3,8 @@ import { onMounted, reactive, ref } from 'vue';
 import { api } from '../api';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
+import IssueTempConfirm from '../components/IssueTempConfirm.vue';
+import TempPasswordDialog from '../components/TempPasswordDialog.vue';
 import '../modules/platform/platform.css';
 import { ROLE, fmtDT } from './support';
 
@@ -15,7 +17,11 @@ const error = ref('');
 const open = ref(false);
 const busy = ref(false);
 const formError = ref('');
-const form = reactive({ fullName: '', email: '', password: '', role: 'support_agent' });
+const form = reactive({ fullName: '', email: '', password: '', sendTemp: true, role: 'support_agent' });
+type Issued = { fullName: string; login: string; password: string; expiresAt: string; emailedTo: string | null };
+const temp = ref<(Issued & { emailRequested: boolean }) | null>(null);
+const asking = ref<Member | null>(null);
+const issuing = ref(false);
 
 async function load() {
   try { rows.value = await api<Member[]>('/support-desk/team'); } catch (e) { error.value = (e as Error).message; }
@@ -26,9 +32,13 @@ async function add() {
   busy.value = true;
   formError.value = '';
   try {
-    await api('/support-desk/team', { method: 'POST', json: form });
+    const json = form.sendTemp
+      ? { fullName: form.fullName, email: form.email, role: form.role, sendTempPassword: true }
+      : { fullName: form.fullName, email: form.email, role: form.role, password: form.password };
+    const r = await api<{ id: string; temp?: Issued }>('/support-desk/team', { method: 'POST', json });
     toast.success(`تمت إضافة ${form.fullName} إلى فريق الدعم`);
-    Object.assign(form, { fullName: '', email: '', password: '', role: 'support_agent' });
+    if (r.temp) temp.value = { ...r.temp, emailRequested: true };
+    Object.assign(form, { fullName: '', email: '', password: '', sendTemp: true, role: 'support_agent' });
     open.value = false;
     load();
   } catch (e) {
@@ -46,9 +56,19 @@ async function update(m: Member, json: Record<string, unknown>, msg: string) {
     toast.error((e as Error).message);
   }
 }
-async function resetPassword(m: Member) {
-  const p = prompt(`كلمة مرور جديدة لـ ${m.fullName} (8 أحرف على الأقل، بحروف وأرقام)`);
-  if (p) update(m, { password: p }, 'تم تغيير كلمة المرور');
+async function confirmIssue(sendEmail: boolean) {
+  const m = asking.value;
+  if (!m) return;
+  issuing.value = true;
+  try {
+    const r = await api<Issued>(`/support-desk/team/${m.id}/temp-password`, { method: 'POST', json: { sendEmail } });
+    temp.value = { ...r, emailRequested: sendEmail };
+    asking.value = null;
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    issuing.value = false;
+  }
 }
 const loginLink = `${location.origin}/login`;
 </script>
@@ -86,7 +106,7 @@ const loginLink = `${location.origin}/login`;
             <td><span :class="['tone', m.isActive ? 'tone-ok' : 'tone-muted']">{{ m.isActive ? 'نشط' : 'موقوف' }}</span></td>
             <td class="acts">
               <template v-if="m.role !== 'owner' && m.id !== session.user?.id">
-                <button class="btn btn-sm" @click="resetPassword(m)">كلمة المرور</button>
+                <button v-if="m.isActive" class="btn btn-sm" title="كلمة مرور مؤقتة يغيّرها عند أول دخول" @click="asking = m">كلمة مؤقتة</button>
                 <button :class="['btn btn-sm', m.isActive ? 'btn-danger' : '']" @click="update(m, { isActive: !m.isActive }, m.isActive ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب')">{{ m.isActive ? 'إيقاف' : 'تفعيل' }}</button>
               </template>
             </td>
@@ -95,12 +115,16 @@ const loginLink = `${location.origin}/login`;
       </table>
     </div>
 
+    <IssueTempConfirm v-if="asking" :name="asking.fullName" :email="asking.email" :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.fullName" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginLink" place="فريق دعم منصة سنابل" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" @close="temp = null" />
+
     <div v-if="open" class="modal-backdrop" @click.self="open = false">
       <form class="card modal" @submit.prevent="add">
         <h2>عضو جديد في فريق الدعم</h2>
         <div class="field"><label>الاسم الكامل</label><input v-model="form.fullName" class="input" required minlength="2" /></div>
         <div class="field"><label>البريد الإلكتروني (للدخول)</label><input v-model="form.email" class="input" type="email" dir="ltr" required /></div>
-        <div class="field"><label>كلمة المرور المبدئية</label><input v-model="form.password" class="input" type="text" dir="ltr" required minlength="8" /></div>
+        <label class="check send-temp"><input v-model="form.sendTemp" type="checkbox" /> <span>إنشاء كلمة مرور مؤقتة وإرسالها إلى بريده (يغيّرها عند أول دخول)</span></label>
+        <div v-if="!form.sendTemp" class="field"><label>كلمة المرور المبدئية</label><input v-model="form.password" class="input" type="text" dir="ltr" required minlength="8" /></div>
         <div class="field">
           <label>الدور</label>
           <select v-model="form.role" class="input">
@@ -119,6 +143,7 @@ const loginLink = `${location.origin}/login`;
 </template>
 
 <style scoped>
+.send-temp { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .sel { width: auto; padding-block: 4px; }
 .off { opacity: .6; }
 .late { margin-inline-start: 6px; }

@@ -6,7 +6,7 @@ import { useToast } from '../stores/toast';
 
 /**
  * كلمة مرور مؤقتة صدرت للتو: تظهر مرة واحدة فقط، مع رسالة جاهزة تُنسخ أو تُرسل عبر واتساب.
- * لا ترسل المنصة بريدًا أو رسائل نصية بعد، فالمسؤول يسلّمها بنفسه.
+ * إن طُلب إرسالها بالبريد يظهر هنا هل وُضعت الرسالة في طابور الإرسال، وإلا يسلّمها المسؤول بنفسه.
  */
 const props = defineProps<{
   name: string;
@@ -19,6 +19,10 @@ const props = defineProps<{
   /** جوال صاحب الحساب المسجل (لرابط واتساب مباشر) */
   phone?: string | null;
   place?: string;
+  /** طُلب إرسالها بالبريد */
+  emailRequested?: boolean;
+  /** البريد الذي أُرسلت إليه، أو null إن تعذر الإرسال (البريد موقوف أو غير مضبوط) */
+  emailedTo?: string | null;
 }>();
 defineEmits<{ close: [] }>();
 const toast = useToast();
@@ -44,6 +48,8 @@ async function copy(s: string) {
   <div class="modal-backdrop" @click.self="$emit('close')">
     <div class="card modal tp">
       <h2>كلمة مرور مؤقتة لـ {{ name }}</h2>
+      <p v-if="emailRequested && emailedTo" class="alert alert-success tp-small">أُرسلت كلمة المرور إلى بريده <bdi dir="ltr">{{ emailedTo }}</bdi>.</p>
+      <p v-else-if="emailRequested" class="alert alert-error tp-small">لم تُرسل بالبريد (البريد غير مفعّل في المنصة أو موقوف لهذا النوع). سلّمها له بنفسك.</p>
       <p class="alert tp-note">تظهر هذه الكلمة مرة واحدة فقط. سلّمها لصاحب الحساب الآن{{ phone ? ' على جواله المسجل' : '' }}، ولا ترسلها لأي رقم آخر.</p>
       <div class="tp-row"><span>{{ loginLabel ?? 'اسم الدخول' }}</span><code dir="ltr">{{ login }}</code></div>
       <div class="tp-row"><span>كلمة المرور المؤقتة</span><code dir="ltr" class="tp-pass">{{ password }}</code><button class="btn btn-sm" @click="copy(password)">نسخ</button></div>

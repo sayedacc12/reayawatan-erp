@@ -1,6 +1,6 @@
 import { IsValidPassword } from '../validation';
 import {
-  ArrayUnique, IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength,
+  ArrayUnique, IsArray, IsBoolean, ValidateIf, IsDateString, IsEmail, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength,
 } from 'class-validator';
 
 export class CreateUserDto {
@@ -12,8 +12,15 @@ export class CreateUserDto {
   @IsEmail({}, { message: 'البريد الإلكتروني غير صحيح' })
   email!: string;
 
+  /** لا تُطلب عند اختيار كلمة مرور مؤقتة تُرسل لبريده */
+  @ValidateIf((o: CreateUserDto) => !o.sendTempPassword)
   @IsValidPassword()
-  password!: string;
+  password?: string;
+
+  /** يُنشئ النظام كلمة مرور مؤقتة (24 ساعة، تُغيَّر عند أول دخول) ويرسلها إلى بريد المستخدم */
+  @IsOptional()
+  @IsBoolean()
+  sendTempPassword?: boolean;
 
   @IsOptional()
   @IsBoolean()
@@ -78,4 +85,11 @@ export class CreateAssignmentDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+}
+
+export class TempPasswordDto {
+  /** إرسال كلمة المرور المؤقتة إلى بريد صاحب الحساب */
+  @IsOptional()
+  @IsBoolean()
+  sendEmail?: boolean;
 }

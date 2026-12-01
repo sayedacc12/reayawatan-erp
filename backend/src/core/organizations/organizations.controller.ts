@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser, RequirePermissions } from '../auth/decorators';
 import { PasswordResetService } from '../auth/password-reset.service';
 import { originOf } from '../subscriptions/subscriptions.controller';
@@ -53,8 +54,9 @@ export class OrganizationsController {
   }
 
   @Post('password-resets/:id/issue')
-  issuePasswordReset(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.resets.issueByPlatform(actor, id);
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  issuePasswordReset(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
+    return this.resets.issueByPlatform(actor, id, { sendEmail: dto?.sendEmail });
   }
 
   /** تفعيل/إيقاف الوحدات الاختيارية لجمعية */

@@ -5,7 +5,7 @@ import { PasswordResetService } from '../auth/password-reset.service';
 import { CORE_PERMISSIONS } from '../core.manifest';
 import { WorkloadService } from '../tasks/workload.service';
 import { AssignmentsService } from './assignments.service';
-import { CreateAssignmentDto, CreateUserDto, UpdateUserDto } from './users.dto';
+import { CreateAssignmentDto, CreateUserDto, TempPasswordDto, UpdateUserDto } from './users.dto';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -46,11 +46,12 @@ export class UsersController {
     return this.resets.orgOverview(actor);
   }
 
-  /** كلمة مرور مؤقتة لموظف: تظهر مرة واحدة، صالحة 24 ساعة، ويغيّرها عند أول دخول */
+  /** كلمة مرور مؤقتة لموظف: تظهر مرة واحدة، صالحة 24 ساعة، ويغيّرها عند أول دخول، وتُرسل لبريده إن طُلب */
   @Post(':id/temp-password')
   @RequirePermissions(CORE_PERMISSIONS.usersManage)
-  tempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.resets.issueByOrg(actor, id);
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  tempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TempPasswordDto) {
+    return this.resets.issueByOrg(actor, id, { sendEmail: dto?.sendEmail });
   }
 
   @Post()

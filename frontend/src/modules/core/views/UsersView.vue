@@ -4,6 +4,7 @@ import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import { passwordProblem } from '../../../validation';
+import IssueTempConfirm from '../../../components/IssueTempConfirm.vue';
 import TempPasswordDialog from '../../../components/TempPasswordDialog.vue';
 import WorkloadPanel from '../../../components/WorkloadPanel.vue';
 import type { RoleRow, UserRow } from '../types';
@@ -30,20 +31,32 @@ interface ResetRow {
 }
 const resets = ref<{ pending: ResetRow[]; log: ResetRow[] }>({ pending: [], log: [] });
 const showLog = ref(false);
-const temp = ref<{ name: string; login: string; password: string; expiresAt: string } | null>(null);
+type TempResult = { name: string; login: string; password: string; expiresAt: string; emailRequested: boolean; emailedTo: string | null };
+type Issued = { login: string; password: string; expiresAt: string; fullName: string; emailedTo: string | null };
+const temp = ref<TempResult | null>(null);
+// تأكيد الإصدار مع خيار الإرسال إلى البريد
+const asking = ref<{ id: string; name: string; email: string | null } | null>(null);
+const issuing = ref(false);
 const RESET_STATUS: Record<ResetRow['status'], [string, string]> = {
   pending: ['بانتظار التسليم', 'badge-amber'], issued: ['سُلّمت كلمة مؤقتة', 'badge-primary'], completed: ['غيّرها صاحبها', 'badge-success'],
   cancelled: ['أُلغيت', 'badge-muted'], expired: ['انتهت صلاحيتها', 'badge-muted'],
 };
 const loginUrl = computed(() => `${location.origin}/o/${session.user?.organizationSlug ?? ''}`);
-async function issueTemp(userId: string, name: string) {
-  if (!confirm(`إصدار كلمة مرور مؤقتة لـ "${name}"؟ تتوقف كلمة مروره الحالية وتنتهي جلساته المفتوحة فورًا.`)) return;
+function issueTemp(userId: string, name: string) {
+  asking.value = { id: userId, name, email: users.value.find((u) => u.id === userId)?.email ?? null };
+}
+async function confirmIssue(sendEmail: boolean) {
+  if (!asking.value) return;
+  issuing.value = true;
   try {
-    temp.value = await api<{ name: string; login: string; password: string; expiresAt: string; fullName: string }>(`/users/${userId}/temp-password`, { method: 'POST' })
-      .then((r) => ({ ...r, name: r.fullName }));
+    const r = await api<Issued>(`/users/${asking.value.id}/temp-password`, { method: 'POST', json: { sendEmail } });
+    temp.value = { ...r, name: r.fullName, emailRequested: sendEmail };
+    asking.value = null;
     await loadResets();
   } catch (e) {
     toast.error((e as Error).message);
+  } finally {
+    issuing.value = false;
   }
 }
 async function loadResets() {
@@ -132,7 +145,7 @@ const editing = ref<UserRow | null>(null);
 const open = ref(false);
 const formError = ref('');
 const saving = ref(false);
-const form = reactive({ fullName: '', email: '', password: '', isActive: true, isSuperadmin: false, roleIds: [] as string[] });
+const form = reactive({ fullName: '', email: '', password: '', sendTemp: true, isActive: true, isSuperadmin: false, roleIds: [] as string[] });
 
 function openForm(u?: UserRow) {
   editing.value = u ?? null;
@@ -141,6 +154,7 @@ function openForm(u?: UserRow) {
     fullName: u?.fullName ?? '',
     email: u?.email ?? '',
     password: '',
+    sendTemp: !u,
     isActive: u?.isActive ?? true,
     isSuperadmin: u?.isSuperadmin ?? false,
     roleIds: u?.roles.map((r) => r.id) ?? [],
@@ -148,7 +162,9 @@ function openForm(u?: UserRow) {
   open.value = true;
 }
 
-const pwProblem = computed(() => passwordProblem(form.password));
+// عند إرسال كلمة مؤقتة للمستخدم الجديد لا تُكتب كلمة مرور
+const typesPassword = computed(() => !!editing.value || !form.sendTemp);
+const pwProblem = computed(() => typesPassword.value ? passwordProblem(form.password) : null);
 
 async function save() {
   formError.value = '';
@@ -162,9 +178,12 @@ async function save() {
       fullName: form.fullName, email: form.email, isActive: form.isActive, roleIds: form.roleIds,
     };
     if (session.user?.isSuperadmin) body.isSuperadmin = form.isSuperadmin;
-    if (form.password) body.password = form.password;
+    if (typesPassword.value && form.password) body.password = form.password;
     if (editing.value) {
       await api(`/users/${editing.value.id}`, { method: 'PATCH', json: body });
+    } else if (form.sendTemp) {
+      const r = await api<{ temp?: Issued }>('/users', { method: 'POST', json: { ...body, sendTempPassword: true } });
+      if (r.temp) temp.value = { ...r.temp, name: r.temp.fullName, emailRequested: true };
     } else {
       await api('/users', { method: 'POST', json: { ...body, password: form.password } });
     }
@@ -323,7 +342,8 @@ function formatDate(d: string | null) {
       </div>
     </div>
 
-    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" @close="temp = null" />
+    <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" @close="temp = null" />
 
     <div v-if="open" class="modal-backdrop" @click.self="open = false" @keydown.esc="open = false">
       <form class="card modal" @submit.prevent="save">
@@ -331,7 +351,11 @@ function formatDate(d: string | null) {
         <div v-if="formError" class="alert alert-error">{{ formError }}</div>
         <div class="field"><label>الاسم الكامل</label><input v-model="form.fullName" class="input" required /></div>
         <div class="field"><label>البريد الإلكتروني</label><input v-model="form.email" class="input" type="email" dir="ltr" required /></div>
-        <div class="field">
+        <label v-if="!editing" class="check send-temp">
+          <input v-model="form.sendTemp" type="checkbox" />
+          <span>إنشاء كلمة مرور مؤقتة وإرسالها إلى بريده (يغيّرها عند أول دخول)</span>
+        </label>
+        <div v-if="typesPassword" class="field">
           <label>{{ editing ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة المرور (8 أحرف على الأقل)' }}</label>
           <input v-model="form.password" :class="['input', { invalid: pwProblem }]" type="password" dir="ltr" minlength="8" :required="!editing" autocomplete="new-password" />
           <small v-if="pwProblem" class="field-error">{{ pwProblem }}</small>
@@ -374,5 +398,6 @@ function formatDate(d: string | null) {
 .wl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
 .wl-head h2 { margin: 0 0 2px; font-size: 1.15rem; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.send-temp { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .roles-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
 </style>

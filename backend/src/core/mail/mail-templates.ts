@@ -125,6 +125,20 @@ export const templates = {
     note: 'إذا لم تطلب كلمة مرور جديدة فتواصل مع إدارة المنصة فورًا.',
   }),
 
+  /** كلمة مرور مؤقتة لموظف شركة أو عضو فريق المنصة: لحساب جديد أو لإعادة تعيين كلمة المرور */
+  accountTempPassword: (v: { place: string; name: string; login: string; password: string; path: string; isNew: boolean; origin?: string | null }) => mailLayout({
+    title: v.isNew ? `حسابك في ${v.place} جاهز` : 'كلمة مرور مؤقتة جديدة',
+    subject: v.isNew ? `بيانات الدخول إلى ${v.place}` : `كلمة مرور مؤقتة جديدة - ${v.place}`,
+    greeting: `السلام عليكم ${v.name}،`,
+    paragraphs: [
+      v.isNew ? `أنشئ لك حساب في ${v.place}، وهذه بيانات دخولك.` : `أنشئت لك كلمة مرور مؤقتة جديدة للدخول إلى ${v.place}، وتوقفت كلمة المرور السابقة.`,
+      'كلمة المرور صالحة 24 ساعة، وسيطلب منك النظام اختيار كلمة مرور جديدة عند أول دخول.',
+    ],
+    facts: [{ label: 'اسم الدخول', value: v.login, ltr: true }, { label: 'كلمة المرور المؤقتة', value: v.password, ltr: true }],
+    button: btn('الدخول', v.path, v.origin),
+    note: v.isNew ? 'إذا لم تكن تتوقع هذه الرسالة فتجاهلها.' : 'إذا لم تطلب كلمة مرور جديدة فتواصل مع مسؤول الحسابات فورًا.',
+  }),
+
   lifecycle: (v: { orgName: string; stage: 'trial_ending' | 'trial_expired' | 'mutual' | 'final'; endsOn: string | null; deleteOn: string; days: number; slug: string }) => {
     const titles = {
       trial_ending: 'الفترة التجريبية تنتهي قريبًا',

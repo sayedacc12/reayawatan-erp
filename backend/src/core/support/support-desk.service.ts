@@ -1,7 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { Between, DataSource, In, IsNull, Not } from 'typeorm';
 import { AuthUser } from '../auth/decorators';
+import { PasswordResetService } from '../auth/password-reset.service';
 import { User } from '../entities';
 import { nextNumber } from '../subscriptions/contracts.service';
 import { OPEN_STATUSES, Priority } from './sla';
@@ -35,7 +37,7 @@ const avgHours = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => 
  */
 @Injectable()
 export class SupportDeskService {
-  constructor(private readonly db: DataSource, private readonly tickets: SupportService) {}
+  constructor(private readonly db: DataSource, private readonly tickets: SupportService, private readonly resets: PasswordResetService) {}
 
   private isManager(actor: AuthUser) {
     return actor.permissions.includes(SUPPORT_PERMISSIONS.manage);
@@ -178,14 +180,34 @@ export class SupportDeskService {
     }));
   }
 
-  async createMember(dto: CreateMemberDto) {
+  async createMember(actor: AuthUser, dto: CreateMemberDto) {
     const email = dto.email.trim().toLowerCase();
-    if (await this.db.getRepository(User).exists({ where: { email } })) throw new ConflictException('البريد الإلكتروني مستخدم بالفعل');
-    const u = await this.db.getRepository(User).save(this.db.getRepository(User).create({
-      fullName: dto.fullName, email, passwordHash: await bcrypt.hash(dto.password, 12),
-      isPlatformAdmin: true, organizationId: null, platformRole: dto.role, isActive: true,
-    }));
-    return { id: u.id };
+    if (await this.db.getRepository(User).exists({ where: { email } })) throw new ConflictException('البريد الإلكتروني مستخدم بالفعل في فريق المنصة');
+    // مع الكلمة المؤقتة: كلمة عشوائية لا يعرفها أحد، تستبدلها الكلمة المؤقتة فورًا بعد الحفظ
+    const initial = dto.sendTempPassword || !dto.password ? randomBytes(24).toString('base64url') : dto.password;
+    const by = `${actor.fullName} (إدارة المنصة)`;
+    // الحفظ وإصدار الكلمة المؤقتة في معاملة واحدة: إن فشل الإصدار لا يبقى حساب بكلمة لا يعرفها أحد
+    const { id, issued } = await this.db.transaction(async (em) => {
+      const repo = em.getRepository(User);
+      const u = await repo.save(repo.create({
+        fullName: dto.fullName, email, passwordHash: await bcrypt.hash(initial, 12),
+        isPlatformAdmin: true, organizationId: null, platformRole: dto.role, isActive: true,
+      }));
+      return { id: u.id, issued: dto.sendTempPassword ? await this.resets.issueForUser(u.id, by, em) : null };
+    });
+    if (!issued) return { id };
+    const emailedTo = await this.resets.emailTemp(id, issued, by, true).catch(() => null);
+    return { id, temp: { ...issued, emailedTo } };
+  }
+
+  /** كلمة مرور مؤقتة لعضو في فريق الدعم: تظهر مرة واحدة، صالحة 24 ساعة، وتُرسل لبريده إن طُلب */
+  async memberTempPassword(actor: AuthUser, id: string, sendEmail?: boolean) {
+    const u = await this.db.getRepository(User).findOne({ where: { id, isPlatformAdmin: true, organizationId: IsNull() } });
+    if (!u) throw new NotFoundException('العضو غير موجود');
+    // حساب مالك المنصة يُستعاد من الخادم فقط
+    if (!u.platformRole) throw new ForbiddenException('لا يمكن تعديل حساب مالك المنصة من فريق الدعم');
+    if (id === actor.id) throw new BadRequestException('لا تصدر كلمة مؤقتة لحسابك. غيّر كلمة مرورك من صفحة «حسابي»');
+    return this.resets.issueAndMaybeEmail(u.id, `${actor.fullName} (إدارة المنصة)`, { sendEmail });
   }
 
   async updateMember(actor: AuthUser, id: string, dto: UpdateMemberDto) {

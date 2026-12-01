@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { Repository } from 'typeorm';
 import { OrgUser } from '../auth/decorators';
 import { User } from '../entities';
 import { PermissionResolver } from '../auth/permission-resolver.service';
+import { PasswordResetService } from '../auth/password-reset.service';
 import { RolesService } from '../roles/roles.service';
 import { propagatePerson } from './person-sync';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
@@ -18,6 +20,7 @@ export class UsersService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly roles: RolesService,
     private readonly resolver: PermissionResolver,
+    private readonly resets: PasswordResetService,
   ) {}
 
   async list(actor: OrgUser) {
@@ -33,21 +36,34 @@ export class UsersService {
     if (dto.isSuperadmin && !actor.isSuperadmin) {
       throw new ForbiddenException('فقط مدير النظام يمكنه إنشاء مدير نظام');
     }
+    if (dto.sendTempPassword && dto.isActive === false) {
+      throw new BadRequestException('لا تُرسل كلمة مؤقتة لحساب موقوف. فعّل الحساب أو اكتب كلمة المرور بنفسك');
+    }
     const email = dto.email.trim().toLowerCase();
     await this.ensureUniqueEmail(email);
     const roles = await this.roles.loadForAssignment(actor, dto.roleIds);
     await this.roles.assertCanAssign(actor, roles);
 
-    const user = await this.users.save(this.users.create({
-      organizationId: actor.organizationId,
-      fullName: dto.fullName.trim(),
-      email,
-      passwordHash: await bcrypt.hash(dto.password, 12),
-      isActive: dto.isActive ?? true,
-      isSuperadmin: dto.isSuperadmin ?? false,
-      roles,
-    }));
-    return this.get(actor, user.id);
+    // الحفظ وإصدار الكلمة المؤقتة في معاملة واحدة: إن فشل الإصدار لا يبقى حساب بكلمة لا يعرفها أحد
+    const { id, issued } = await this.users.manager.transaction(async (em) => {
+      const repo = em.getRepository(User);
+      const saved = await repo.save(repo.create({
+        organizationId: actor.organizationId,
+        fullName: dto.fullName.trim(),
+        email,
+        // مع الكلمة المؤقتة: كلمة عشوائية لا يعرفها أحد، تستبدلها الكلمة المؤقتة فورًا
+        passwordHash: await bcrypt.hash(dto.sendTempPassword || !dto.password ? randomBytes(24).toString('base64url') : dto.password, 12),
+        isActive: dto.isActive ?? true,
+        isSuperadmin: dto.isSuperadmin ?? false,
+        roles,
+      }));
+      return { id: saved.id, issued: dto.sendTempPassword ? await this.resets.issueForUser(saved.id, actor.fullName, em) : null };
+    });
+    const user = await this.get(actor, id);
+    if (!issued) return user;
+    // البريد بعد حفظ المعاملة؛ والكلمة تظهر للمسؤول مرة واحدة في كل الأحوال
+    const emailedTo = await this.resets.emailTemp(id, issued, actor.fullName, true).catch(() => null);
+    return { ...user, temp: { ...issued, emailedTo } };
   }
 
   async update(actor: OrgUser, id: string, dto: UpdateUserDto) {
