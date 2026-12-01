@@ -7,6 +7,9 @@ export const CORE_PERMISSIONS = {
   rolesManage: 'core.roles.manage',
   supportManage: 'core.support.manage',
   identityManage: 'core.identity.manage',
+  messagingManage: 'core.messaging.manage',
+  messagingSend: 'core.messaging.send',
+  messagingRead: 'core.messaging.read',
 } as const;
 
 export const coreManifest: ErpModuleManifest = {
@@ -24,11 +27,16 @@ export const coreManifest: ErpModuleManifest = {
     { code: CORE_PERMISSIONS.rolesManage, name: 'إدارة الأدوار والصلاحيات' },
     { code: CORE_PERMISSIONS.supportManage, name: 'طلبات الصيانة والدعم الفني للمنصة' },
     { code: CORE_PERMISSIONS.identityManage, name: 'إدارة هوية الشركة: الشعار والألوان والخطوط والرؤية والرسالة والأهداف' },
+    { code: CORE_PERMISSIONS.messagingManage, name: 'إعداد الرسائل النصية والواتساب: المزود وبيانات الحساب والإشعارات والحد اليومي' },
+    { code: CORE_PERMISSIONS.messagingSend, name: 'إرسال رسائل نصية وواتساب يدوية من النظام' },
+    { code: CORE_PERMISSIONS.messagingRead, name: 'عرض سجل الرسائل النصية والواتساب' },
   ],
   menu: [
     { label: 'هوية الشركة', path: '/settings/identity', permission: CORE_PERMISSIONS.identityManage },
     { label: 'المستخدمون', path: '/settings/users', permission: CORE_PERMISSIONS.usersRead },
     { label: 'الأدوار والصلاحيات', path: '/settings/roles', permission: CORE_PERMISSIONS.rolesRead },
+    { label: 'الرسائل النصية والواتساب', path: '/settings/messaging', permission: CORE_PERMISSIONS.messagingManage },
+    { label: 'سجل الرسائل', path: '/settings/messages', permission: CORE_PERMISSIONS.messagingRead },
     { label: 'الدعم الفني والصيانة', path: '/settings/support', permission: CORE_PERMISSIONS.supportManage },
   ],
 };

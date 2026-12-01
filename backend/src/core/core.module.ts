@@ -51,6 +51,9 @@ import { MailController } from './mail/mail.controller';
 import { MailMessage } from './mail/mail-outbox.entity';
 import { MailService } from './mail/mail.service';
 import { isSingleCompany } from './company';
+import { MessagingController } from './messaging/messaging.controller';
+import { MESSAGING_ENTITIES } from './messaging/messaging.entity';
+import { MessagingService } from './messaging/messaging.service';
 
 /**
  * وحدة الأساس: الدخول الموحد، المستخدمون، الأدوار، الصلاحيات، وسجل الوحدات.
@@ -58,7 +61,7 @@ import { isSingleCompany } from './company';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([...CORE_ENTITIES, ...SUBSCRIPTION_ENTITIES, ...SUPPORT_ENTITIES, SiteInquiry, UserOnboarding, OrganizationClosure, PasswordReset, MailMessage]),
+    TypeOrmModule.forFeature([...CORE_ENTITIES, ...SUBSCRIPTION_ENTITIES, ...SUPPORT_ENTITIES, SiteInquiry, UserOnboarding, OrganizationClosure, PasswordReset, MailMessage, ...MESSAGING_ENTITIES]),
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -71,13 +74,13 @@ import { isSingleCompany } from './company';
     AuthController, OrganizationsController, UsersController, RolesController, ModulesController,
     SubscriptionsController, SubscriptionReportsController, ...(isSingleCompany() ? [] : [RegistrationController]), OrgSupportController, SupportDeskController, LookupsController, IdentityController, PublicIdentityController,
     // وضع الشركة الواحدة: لا تسجيل جمعيات ولا نموذج طلبات للصفحة التعريفية للمنصة
-    ...(isSingleCompany() ? [] : [PublicSiteController]), PlatformSiteController, OnboardingController, OrgLifecycleController, PlatformLifecycleController, MailController,
+    ...(isSingleCompany() ? [] : [PublicSiteController]), PlatformSiteController, OnboardingController, OrgLifecycleController, PlatformLifecycleController, MailController, MessagingController,
   ],
   providers: [
     AuthService, PasswordResetService, CoreTasks, PermissionResolver, ModuleCatalogService, RolesService, UsersService, AssignmentsService, OrganizationsService, BootstrapService,
-    FileStore, ContractsService, ApplicationsService, SubscriptionReportsService, SupportService, SupportDeskService, LookupsService, SubscriptionsReports, SupportReports, IdentityService, SiteService, OnboardingService, LifecycleService, MailService,
+    FileStore, ContractsService, ApplicationsService, SubscriptionReportsService, SupportService, SupportDeskService, LookupsService, SubscriptionsReports, SupportReports, IdentityService, SiteService, OnboardingService, LifecycleService, MailService, MessagingService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [PasswordResetService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService],
+  exports: [PasswordResetService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService, MessagingService],
 })
 export class CoreModule {}

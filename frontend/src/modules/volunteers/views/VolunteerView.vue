@@ -9,6 +9,7 @@ import VolunteerForm from '../components/VolunteerForm.vue';
 import { CONTRACT_STATUS, KIND_LABEL, P, PART_STATUS, addDays, fmtDate, loadLookups, lookups, num, todayStr, type FormField } from '../lib';
 import '../../../shared/module.css';
 import '../volunteers.css';
+import SendMessageButton from '../../../components/SendMessageButton.vue';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const props = defineProps<{ id: string }>();
@@ -101,6 +102,7 @@ async function issueContract() {
         <p class="pm-sub">{{ v.typeName ?? 'نوع التطوع غير محدد' }}{{ v.fields.length ? ` · ${v.fields.join('، ')}` : '' }}</p></div>
       <div class="pm-actions">
         <StatusPill :status="v.status" :label="v.statusLabel" style="background: rgba(255,255,255,.9)" />
+        <SendMessageButton :phone="v.mobile" :name="v.fullName" btn-class="vt-ghost" />
         <template v-if="session.can(P.volunteers)">
           <button v-if="v.status !== 'active'" class="btn vt-glow" @click="setStatus('active')">{{ v.status === 'pending' ? 'قبول المتطوع' : 'إعادة التفعيل' }}</button>
           <button v-if="v.status === 'pending'" class="btn vt-ghost" @click="setStatus('rejected')">رفض الطلب</button>
