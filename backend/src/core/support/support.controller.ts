@@ -15,6 +15,7 @@ import {
   CloseDto, CreateMemberDto, CreateTaskDto, CreateTicketDto, EscalateDto, LogHoursDto, MessageDto, SlaDto, UpdateMemberDto, UpdateTaskDto, UpdateTicketDto,
 } from './support.dto';
 import { SupportService } from './support.service';
+import { EmailTempPasswordDto } from '../users/users.dto';
 
 const attachment = () =>
   UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }));
@@ -194,6 +195,13 @@ export class SupportDeskController {
   @RequirePermissions(SUPPORT_PERMISSIONS.manage)
   updateMember(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMemberDto) {
     return this.desk.updateMember(actor, id, dto);
+  }
+
+  @Post('team/:id/temp-password/email')
+  @RequirePermissions(SUPPORT_PERMISSIONS.manage)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  memberEmailTemp(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
+    return this.desk.memberEmailTemp(actor, id, dto.password);
   }
 
   @Get('performance')

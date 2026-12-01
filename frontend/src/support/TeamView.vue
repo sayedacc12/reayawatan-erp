@@ -19,7 +19,7 @@ const busy = ref(false);
 const formError = ref('');
 const form = reactive({ fullName: '', email: '', password: '', sendTemp: true, role: 'support_agent' });
 type Issued = { fullName: string; login: string; password: string; expiresAt: string; emailedTo: string | null };
-const temp = ref<(Issued & { emailRequested: boolean }) | null>(null);
+const temp = ref<(Issued & { emailRequested: boolean; emailUrl: string; email: string }) | null>(null);
 const asking = ref<Member | null>(null);
 const issuing = ref(false);
 
@@ -37,7 +37,7 @@ async function add() {
       : { fullName: form.fullName, email: form.email, role: form.role, password: form.password };
     const r = await api<{ id: string; temp?: Issued }>('/support-desk/team', { method: 'POST', json });
     toast.success(`تمت إضافة ${form.fullName} إلى فريق الدعم`);
-    if (r.temp) temp.value = { ...r.temp, emailRequested: true };
+    if (r.temp) temp.value = { ...r.temp, emailRequested: true, emailUrl: `/support-desk/team/${r.id}/temp-password/email`, email: json.email };
     Object.assign(form, { fullName: '', email: '', password: '', sendTemp: true, role: 'support_agent' });
     open.value = false;
     load();
@@ -62,7 +62,7 @@ async function confirmIssue(sendEmail: boolean) {
   issuing.value = true;
   try {
     const r = await api<Issued>(`/support-desk/team/${m.id}/temp-password`, { method: 'POST', json: { sendEmail } });
-    temp.value = { ...r, emailRequested: sendEmail };
+    temp.value = { ...r, emailRequested: sendEmail, emailUrl: `/support-desk/team/${m.id}/temp-password/email`, email: m.email };
     asking.value = null;
   } catch (e) {
     toast.error((e as Error).message);
@@ -116,7 +116,7 @@ const loginLink = `${location.origin}/login`;
     </div>
 
     <IssueTempConfirm v-if="asking" :name="asking.fullName" :email="asking.email" :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
-    <TempPasswordDialog v-if="temp" :name="temp.fullName" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginLink" place="فريق دعم منصة سنابل" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" @close="temp = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.fullName" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginLink" place="فريق دعم منصة سنابل" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" :email-url="temp.emailUrl" :email="temp.email" @close="temp = null" />
 
     <div v-if="open" class="modal-backdrop" @click.self="open = false">
       <form class="card modal" @submit.prevent="add">

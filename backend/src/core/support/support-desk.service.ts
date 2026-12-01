@@ -202,12 +202,23 @@ export class SupportDeskService {
 
   /** كلمة مرور مؤقتة لعضو في فريق الدعم: تظهر مرة واحدة، صالحة 24 ساعة، وتُرسل لبريده إن طُلب */
   async memberTempPassword(actor: AuthUser, id: string, sendEmail?: boolean) {
+    const u = await this.memberTarget(actor, id);
+    return this.resets.issueAndMaybeEmail(u.id, `${actor.fullName} (إدارة المنصة)`, { sendEmail });
+  }
+
+  /** إرسال كلمة مؤقتة صدرت قبل قليل لعضو الفريق إلى بريده */
+  async memberEmailTemp(actor: AuthUser, id: string, password: string) {
+    const u = await this.memberTarget(actor, id);
+    return this.resets.emailExisting(u.id, password, `${actor.fullName} (إدارة المنصة)`);
+  }
+
+  private async memberTarget(actor: AuthUser, id: string) {
     const u = await this.db.getRepository(User).findOne({ where: { id, isPlatformAdmin: true, organizationId: IsNull() } });
     if (!u) throw new NotFoundException('العضو غير موجود');
     // حساب مالك المنصة يُستعاد من الخادم فقط
     if (!u.platformRole) throw new ForbiddenException('لا يمكن تعديل حساب مالك المنصة من فريق الدعم');
     if (id === actor.id) throw new BadRequestException('لا تصدر كلمة مؤقتة لحسابك. غيّر كلمة مرورك من صفحة «حسابي»');
-    return this.resets.issueAndMaybeEmail(u.id, `${actor.fullName} (إدارة المنصة)`, { sendEmail });
+    return u;
   }
 
   async updateMember(actor: AuthUser, id: string, dto: UpdateMemberDto) {

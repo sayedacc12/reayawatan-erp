@@ -5,7 +5,7 @@ import { PasswordResetService } from '../auth/password-reset.service';
 import { CORE_PERMISSIONS } from '../core.manifest';
 import { WorkloadService } from '../tasks/workload.service';
 import { AssignmentsService } from './assignments.service';
-import { CreateAssignmentDto, CreateUserDto, TempPasswordDto, UpdateUserDto } from './users.dto';
+import { CreateAssignmentDto, CreateUserDto, EmailTempPasswordDto, TempPasswordDto, UpdateUserDto } from './users.dto';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -52,6 +52,14 @@ export class UsersController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   tempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TempPasswordDto) {
     return this.resets.issueByOrg(actor, id, { sendEmail: dto?.sendEmail });
+  }
+
+  /** زر «إرسال إلى البريد» في نافذة الكلمة المؤقتة: يرسل الكلمة الصالحة الحالية لبريد صاحب الحساب */
+  @Post(':id/temp-password/email')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  emailTempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
+    return this.resets.emailByOrg(actor, id, dto.password);
   }
 
   @Post()

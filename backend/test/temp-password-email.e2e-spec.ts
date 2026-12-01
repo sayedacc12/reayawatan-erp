@@ -99,6 +99,23 @@ describe('Temporary password by email', () => {
     await http.post(`/api/users/${saraId}/temp-password`).set(as(t)).send({ sendEmail: true }).expect(403);
   });
 
+  it('emails an already shown temporary password from the dialog, only if it is the current one', async () => {
+    const [{ id }] = await app.get(DataSource).query(`SELECT id FROM users WHERE email = 'sara@test.org'`);
+    const issued = await http.post(`/api/users/${id}/temp-password`).set(as(admin)).expect(201);
+    expect(issued.body.emailedTo).toBeNull();
+    // نص آخر غير الكلمة الحالية مرفوض، فلا يُستعمل المسار لإرسال رسائل حرة
+    await http.post(`/api/users/${id}/temp-password/email`).set(as(admin)).send({ password: 'Anything123' }).expect(400);
+    await http.post(`/api/users/${id}/temp-password/email`).set(as(otherAdmin)).send({ password: issued.body.password }).expect(404);
+    const r = await http.post(`/api/users/${id}/temp-password/email`).set(as(admin)).send({ password: issued.body.password }).expect(201);
+    expect(r.body.emailedTo).toBe('sara@test.org');
+    await mail.processQueue();
+    expect(mail.sentTo('sara@test.org').some((m) => m.text.includes(issued.body.password))).toBe(true);
+    // بعد أن يغيّرها صاحبها لا تُرسل
+    const t = await login('sara@test.org', issued.body.password, 'alkhair');
+    await http.post('/api/auth/change-password').set(as(t)).send({ currentPassword: issued.body.password, newPassword: 'Secure2027x' }).expect(204);
+    await http.post(`/api/users/${id}/temp-password/email`).set(as(admin)).send({ password: 'Secure2027x' }).expect(400);
+  });
+
   it('platform: adds a support member and resets their password by email', async () => {
     const r = await http.post('/api/support-desk/team').set(as(platform)).send({ fullName: 'نورة الدعم', email: 'noura@sanabel.test', role: 'support_agent', sendTempPassword: true }).expect(201);
     expect(r.body.temp.emailedTo).toBe('noura@sanabel.test');
@@ -110,6 +127,9 @@ describe('Temporary password by email', () => {
 
     const again = await http.post(`/api/support-desk/team/${r.body.id}/temp-password`).set(as(platform)).send({ sendEmail: true }).expect(201);
     expect(again.body.emailedTo).toBe('noura@sanabel.test');
+    const resend = await http.post(`/api/support-desk/team/${r.body.id}/temp-password/email`).set(as(platform)).send({ password: again.body.password }).expect(201);
+    expect(resend.body.emailedTo).toBe('noura@sanabel.test');
+    await http.post(`/api/support-desk/team/${r.body.id}/temp-password/email`).set(as(admin)).send({ password: again.body.password }).expect(403);
     // مالك المنصة لا يُعاد تعيينه من هنا، ولا يصل موظف الجمعية لهذه الشاشة
     const [{ id: ownerId }] = await app.get(DataSource).query(`SELECT id FROM users WHERE is_platform_admin AND platform_role IS NULL LIMIT 1`);
     await http.post(`/api/support-desk/team/${ownerId}/temp-password`).set(as(platform)).expect(403);
@@ -122,6 +142,9 @@ describe('Temporary password by email', () => {
     expect(list.body.pending[0].email).toBe('albir@test.org');
     const issued = await http.post(`/api/platform/password-resets/${list.body.pending[0].id}/issue`).set(as(platform)).send({ sendEmail: true }).expect(201);
     expect(issued.body.emailedTo).toBe('albir@test.org');
+    const resend = await http.post(`/api/platform/password-resets/${list.body.pending[0].id}/email`).set(as(platform)).send({ password: issued.body.password }).expect(201);
+    expect(resend.body.emailedTo).toBe('albir@test.org');
+    await http.post(`/api/platform/password-resets/${list.body.pending[0].id}/email`).set(as(admin)).send({ password: issued.body.password }).expect(403);
     await mail.processQueue();
     expect(mail.sentTo('albir@test.org').some((x) => x.text.includes(issued.body.password))).toBe(true);
   });

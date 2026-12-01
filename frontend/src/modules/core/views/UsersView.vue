@@ -31,7 +31,7 @@ interface ResetRow {
 }
 const resets = ref<{ pending: ResetRow[]; log: ResetRow[] }>({ pending: [], log: [] });
 const showLog = ref(false);
-type TempResult = { name: string; login: string; password: string; expiresAt: string; emailRequested: boolean; emailedTo: string | null };
+type TempResult = { emailUrl: string; email: string | null; name: string; login: string; password: string; expiresAt: string; emailRequested: boolean; emailedTo: string | null };
 type Issued = { login: string; password: string; expiresAt: string; fullName: string; emailedTo: string | null };
 const temp = ref<TempResult | null>(null);
 // تأكيد الإصدار مع خيار الإرسال إلى البريد
@@ -49,8 +49,9 @@ async function confirmIssue(sendEmail: boolean) {
   if (!asking.value) return;
   issuing.value = true;
   try {
-    const r = await api<Issued>(`/users/${asking.value.id}/temp-password`, { method: 'POST', json: { sendEmail } });
-    temp.value = { ...r, name: r.fullName, emailRequested: sendEmail };
+    const { id, email } = asking.value;
+    const r = await api<Issued>(`/users/${id}/temp-password`, { method: 'POST', json: { sendEmail } });
+    temp.value = { ...r, name: r.fullName, emailRequested: sendEmail, emailUrl: `/users/${id}/temp-password/email`, email };
     asking.value = null;
     await loadResets();
   } catch (e) {
@@ -182,8 +183,8 @@ async function save() {
     if (editing.value) {
       await api(`/users/${editing.value.id}`, { method: 'PATCH', json: body });
     } else if (form.sendTemp) {
-      const r = await api<{ temp?: Issued }>('/users', { method: 'POST', json: { ...body, sendTempPassword: true } });
-      if (r.temp) temp.value = { ...r.temp, name: r.temp.fullName, emailRequested: true };
+      const r = await api<{ id: string; email: string; temp?: Issued }>('/users', { method: 'POST', json: { ...body, sendTempPassword: true } });
+      if (r.temp) temp.value = { ...r.temp, name: r.temp.fullName, emailRequested: true, emailUrl: `/users/${r.id}/temp-password/email`, email: r.email };
     } else {
       await api('/users', { method: 'POST', json: { ...body, password: form.password } });
     }
@@ -343,7 +344,7 @@ function formatDate(d: string | null) {
     </div>
 
     <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
-    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" @close="temp = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="loginUrl" :place="session.user?.organizationName ?? undefined" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" :email-url="temp.emailUrl" :email="temp.email" @close="temp = null" />
 
     <div v-if="open" class="modal-backdrop" @click.self="open = false" @keydown.esc="open = false">
       <form class="card modal" @submit.prevent="save">

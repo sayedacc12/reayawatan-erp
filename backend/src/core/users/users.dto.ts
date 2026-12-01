@@ -93,3 +93,10 @@ export class TempPasswordDto {
   @IsBoolean()
   sendEmail?: boolean;
 }
+
+export class EmailTempPasswordDto {
+  /** الكلمة المؤقتة كما ظهرت في النافذة؛ يُتحقق أنها كلمة الحساب الحالية قبل الإرسال */
+  @IsString()
+  @MaxLength(100)
+  password!: string;
+}

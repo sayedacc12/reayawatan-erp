@@ -8,6 +8,7 @@ import { ResetPasswordDto } from '../subscriptions/subscriptions.dto';
 import { PLATFORM_PERMISSIONS } from '../core.manifest';
 import { CreateOrganizationDto, SetOrganizationModulesDto, UpdateOrganizationDto } from './organizations.dto';
 import { OrganizationsService } from './organizations.service';
+import { EmailTempPasswordDto } from '../users/users.dto';
 
 @Controller('platform')
 @RequirePermissions(PLATFORM_PERMISSIONS.organizationsManage)
@@ -57,6 +58,12 @@ export class OrganizationsController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   issuePasswordReset(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ResetPasswordDto) {
     return this.resets.issueByPlatform(actor, id, { sendEmail: dto?.sendEmail });
+  }
+
+  @Post('password-resets/:id/email')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  emailPasswordReset(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
+    return this.resets.emailByPlatform(actor, id, dto.password);
   }
 
   /** تفعيل/إيقاف الوحدات الاختيارية لجمعية */

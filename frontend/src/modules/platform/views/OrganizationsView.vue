@@ -38,7 +38,7 @@ const error = ref('');
 // طلبات «نسيت كلمة المرور» من مديري أنظمة الجمعيات وفريق المنصة
 interface PwdRequest { id: string; name: string; organizationName: string | null; organizationSlug: string | null; superadmin: boolean; createdAt: string; status: string; email?: string | null }
 const pwdRequests = ref<PwdRequest[]>([]);
-const temp = ref<{ name: string; login: string; password: string; expiresAt: string; place?: string; url: string; emailRequested: boolean; emailedTo: string | null } | null>(null);
+const temp = ref<{ name: string; login: string; password: string; expiresAt: string; place?: string; url: string; emailRequested: boolean; emailedTo: string | null; emailUrl: string; email: string | null } | null>(null);
 const asking = ref<PwdRequest | null>(null);
 const issuing = ref(false);
 function issueTemp(r: PwdRequest) {
@@ -50,7 +50,7 @@ async function confirmIssue(sendEmail: boolean) {
   issuing.value = true;
   try {
     const res = await api<{ fullName: string; login: string; password: string; expiresAt: string; emailedTo: string | null }>(`/platform/password-resets/${r.id}/issue`, { method: 'POST', json: { sendEmail } });
-    temp.value = { ...res, name: res.fullName, emailRequested: sendEmail, place: r.organizationName ?? 'إدارة منصة سنابل', url: `${origin}${r.organizationSlug ? `/o/${r.organizationSlug}` : '/login'}` };
+    temp.value = { ...res, name: res.fullName, emailRequested: sendEmail, emailUrl: `/platform/password-resets/${r.id}/email`, email: r.email ?? null, place: r.organizationName ?? 'إدارة منصة سنابل', url: `${origin}${r.organizationSlug ? `/o/${r.organizationSlug}` : '/login'}` };
     pwdRequests.value = pwdRequests.value.filter((x) => x.id !== r.id);
     asking.value = null;
   } catch (e) {
@@ -175,7 +175,7 @@ const until = (o: Org) => (o.state === 'trial' ? o.trialEndsOn : o.subscriptionE
       </div>
     </section>
     <IssueTempConfirm v-if="asking" :name="asking.name" :email="asking.email" note="تأكد أولًا أن الطلب منه شخصيًا (اتصال بالجمعية)." :busy="issuing" @confirm="confirmIssue" @close="asking = null" />
-    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="temp.url" :place="temp.place" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" @close="temp = null" />
+    <TempPasswordDialog v-if="temp" :name="temp.name" :login="temp.login" :password="temp.password" :expires-at="temp.expiresAt" :login-url="temp.url" :place="temp.place" :email-requested="temp.emailRequested" :emailed-to="temp.emailedTo" :email-url="temp.emailUrl" :email="temp.email" @close="temp = null" />
 
     <div class="card table-wrap">
       <table class="table">

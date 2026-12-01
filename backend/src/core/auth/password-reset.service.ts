@@ -144,11 +144,40 @@ export class PasswordResetService {
 
   /** كلمة مؤقتة يصدرها مسؤول المستخدمين في الشركة لأحد موظفيها */
   async issueByOrg(actor: OrgUser, userId: string, opts: { sendEmail?: boolean } = {}) {
+    const user = await this.orgTarget(actor, userId);
+    return this.issueAndMaybeEmail(user.id, actor.fullName, opts);
+  }
+
+  /** إرسال كلمة مؤقتة صدرت قبل قليل لموظف إلى بريده (زر «إرسال إلى البريد» في نافذة الكلمة) */
+  async emailByOrg(actor: OrgUser, userId: string, password: string) {
+    const user = await this.orgTarget(actor, userId);
+    return this.emailExisting(user.id, password, actor.fullName);
+  }
+
+  private async orgTarget(actor: OrgUser, userId: string) {
     const user = await this.db.getRepository(User).findOne({ where: { id: userId, organizationId: actor.organizationId } });
     if (!user) throw new NotFoundException('المستخدم غير موجود');
     if (user.id === actor.id) throw new BadRequestException('لا تصدر كلمة مؤقتة لحسابك. غيّر كلمة مرورك من صفحة «حسابي»');
     if (user.isSuperadmin && !actor.isSuperadmin) throw new ForbiddenException('فقط مدير النظام يصدر كلمة مؤقتة لمدير نظام');
-    return this.issueAndMaybeEmail(user.id, actor.fullName, opts);
+    return user;
+  }
+
+  /**
+   * يرسل إلى البريد كلمة مؤقتة صدرت سابقًا وما زالت صالحة. لا تُحفظ الكلمة نفسها، فيعيدها المسؤول من النافذة،
+   * ويُتحقق أنها فعلًا كلمة الحساب الحالية (مؤقتة وغير منتهية) حتى لا يُستعمل المسار لإرسال نص آخر.
+   */
+  async emailExisting(userId: string, password: string, issuedBy: string) {
+    const user = await this.db.getRepository(User).findOne({
+      where: { id: userId },
+      select: { id: true, email: true, username: true, isActive: true, mustChangePassword: true, tempPasswordExpiresAt: true, passwordHash: true },
+    });
+    if (!user) throw new NotFoundException('المستخدم غير موجود');
+    const valid = user.isActive && user.mustChangePassword && !!user.tempPasswordExpiresAt && user.tempPasswordExpiresAt > new Date()
+      && await bcrypt.compare(password, user.passwordHash);
+    if (!valid) throw new BadRequestException('هذه ليست كلمة المرور المؤقتة الحالية لهذا الحساب، أو انتهت صلاحيتها. أصدر كلمة جديدة');
+    if (!user.email) throw new BadRequestException('لا يوجد بريد مسجل لهذا الحساب');
+    const emailedTo = await this.emailTemp(user.id, { password, login: user.username ?? user.email }, issuedBy).catch(() => null);
+    return { emailedTo };
   }
 
   /** طلبات موظفي الشركة المفتوحة وسجل آخر العمليات (لشاشة المستخدمين) */
@@ -188,12 +217,22 @@ export class PasswordResetService {
 
   /** مالك المنصة يصدر كلمة مؤقتة من طلب وصله */
   async issueByPlatform(actor: AuthUser, requestId: string, opts: { sendEmail?: boolean } = {}) {
+    const user = await this.platformTarget(actor, requestId);
+    return this.issueAndMaybeEmail(user.id, `${actor.fullName} (إدارة المنصة)`, opts);
+  }
+
+  async emailByPlatform(actor: AuthUser, requestId: string, password: string) {
+    const user = await this.platformTarget(actor, requestId);
+    return this.emailExisting(user.id, password, `${actor.fullName} (إدارة المنصة)`);
+  }
+
+  private async platformTarget(actor: AuthUser, requestId: string) {
     if (actor.organizationId || !actor.isPlatformAdmin) throw new ForbiddenException('ليس لديك صلاحية لهذا الإجراء');
     const row = await this.repo.findOne({ where: { id: requestId, userId: Not(IsNull()) } });
     if (!row?.userId) throw new NotFoundException('الطلب غير موجود');
     const user = await this.db.getRepository(User).findOne({ where: { id: row.userId } });
     if (!user || (!user.isSuperadmin && !(user.isPlatformAdmin && user.platformRole))) throw new ForbiddenException('هذا الحساب يستعيده مدير نظام شركته');
-    return this.issueAndMaybeEmail(user.id, `${actor.fullName} (إدارة المنصة)`, opts);
+    return user;
   }
 
   // ---------------- مستفيدو البوابة ----------------
