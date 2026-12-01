@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { AsOfQueryDto, BillingSettingsDto } from './billing.dto';
@@ -23,19 +23,23 @@ export class BillingOpsService {
    * عدّله مستخدم في اللحظة نفسها، ولا تُمس البيانات الضريبية أو الوضع. يتخطى الشركة إن بدأت الربط مع «فاتورة».
    * يعيد عدد الحقول التي رُبطت، أو null إن كانت الشركة مربوطة أو في مرحلة الربط.
    */
-  async linkDefaults(a: OrgUser, fill: Partial<Record<'receivablesAccountId' | 'vatOutputAccountId' | 'revenueAccountId' | 'customerCategoryId', string>>) {
+  async linkDefaults(a: OrgUser, fill: Partial<Record<'receivablesAccountId' | 'vatOutputAccountId' | 'revenueAccountId' | 'badDebtAccountId' | 'customerCategoryId', string>>) {
     const org = a.organizationId;
     await this.core.settings(org);
     return this.db.transaction(async (em) => {
       const s = await em.getRepository(BlSettings).createQueryBuilder('s').setLock('pessimistic_write').where('s.organization_id = :org', { org }).getOneOrFail();
       const [z] = await em.query('SELECT stage FROM bl_zatca WHERE organization_id = $1', [org]);
       if (s.mode === 'integrated' || (z && z.stage !== 'none')) return null;
-      const natures = { receivablesAccountId: ['assets', 'حساب الذمم المدينة'], vatOutputAccountId: ['liabilities', 'حساب ضريبة المخرجات'], revenueAccountId: ['revenue', 'حساب الإيراد الافتراضي'] } as const;
+      const natures = { receivablesAccountId: ['assets', 'حساب الذمم المدينة'], vatOutputAccountId: ['liabilities', 'حساب ضريبة المخرجات'], revenueAccountId: ['revenue', 'حساب الإيراد الافتراضي'], badDebtAccountId: ['expenses', 'حساب مصروف الديون المعدومة'] } as const;
       const next: Partial<BlSettings> = {};
       for (const [k, [nature, label]] of Object.entries(natures) as [keyof typeof natures, (typeof natures)[keyof typeof natures]][]) {
         const id = fill[k];
         if (!id || s[k]) continue;
         await this.core.account(org, id, nature, label, em);
+        if (k === 'badDebtAccountId' && !s.analyticId) {
+          const [bd] = await em.query('SELECT requires_analytic AS r FROM acc_accounts WHERE organization_id = $1 AND id = $2', [org, id]);
+          if (bd?.r) continue;
+        }
         next[k] = id;
       }
       if (fill.customerCategoryId && !s.customerCategoryId) {
@@ -45,7 +49,7 @@ export class BillingOpsService {
       const n = Object.keys(next).length;
       if (!n) return 0;
       const note = diffNote(s as never, { ...s, ...next } as never, {
-        receivablesAccountId: 'حساب العملاء', vatOutputAccountId: 'حساب ضريبة المخرجات', revenueAccountId: 'حساب الإيراد', customerCategoryId: 'تصنيف العملاء',
+        receivablesAccountId: 'حساب العملاء', vatOutputAccountId: 'حساب ضريبة المخرجات', revenueAccountId: 'حساب الإيراد', badDebtAccountId: 'حساب الديون المعدومة', customerCategoryId: 'تصنيف العملاء',
       });
       await em.getRepository(BlSettings).update({ organizationId: org }, {
         ...next, log: [...s.log, logEntry('ربط الحسابات ضمن الإعدادات الافتراضية', a.fullName, note)].slice(-200), updatedAt: new Date(),
@@ -119,6 +123,11 @@ export class BillingOpsService {
     await this.core.account(org, dto.receivablesAccountId, 'assets', 'حساب الذمم المدينة');
     await this.core.account(org, dto.vatOutputAccountId, 'liabilities', 'حساب ضريبة المخرجات');
     await this.core.account(org, dto.revenueAccountId, 'revenue', 'حساب الإيراد الافتراضي');
+    await this.core.account(org, dto.badDebtAccountId, 'expenses', 'حساب مصروف الديون المعدومة');
+    if (dto.badDebtAccountId && !dto.analyticId) {
+      const [bd] = await this.db.query('SELECT requires_analytic AS r FROM acc_accounts WHERE organization_id = $1 AND id = $2', [org, dto.badDebtAccountId]);
+      if (bd?.r) throw new BadRequestException('حساب مصروف الديون المعدومة يلزمه مركز تكلفة: حدد مركز التكلفة في الإعدادات');
+    }
     await this.core.analytic(org, dto.analyticId);
     if (dto.customerCategoryId) {
       const [c] = await this.db.query('SELECT behavior FROM acc_partner_categories WHERE organization_id = $1 AND id = $2', [org, dto.customerCategoryId]);
@@ -137,32 +146,44 @@ export class BillingOpsService {
       if (missing.length) throw new BadRequestException(`الشركة المسجلة في الضريبة تحتاج: ${missing.join('، ')}`);
       if (dto.vatRate <= 0) throw new BadRequestException('نسبة الضريبة الأساسية للشركة المسجلة أكبر من صفر');
     }
+    // شهادة «فاتورة» صادرة على الرقم الضريبي والاسم، فلا يتغيران إلا بعد إلغاء الربط
+    const [z] = await this.db.query(`SELECT stage FROM bl_zatca WHERE organization_id = $1`, [org]);
+    if (z && z.stage !== 'none' && (vatNumber !== s.vatNumber || (dto.sellerName ?? null) !== s.sellerName || dto.mode !== s.mode)) {
+      throw new BadRequestException('الجمعية مربوطة مع منصة «فاتورة» بهذا الرقم الضريبي والاسم والوضع. ألغِ الربط أولًا لتغييرها');
+    }
     if (s.mode !== dto.mode && s.mode !== 'off') {
       const [{ n }] = await this.db.query(`SELECT COUNT(*)::int AS n FROM bl_documents WHERE organization_id = $1 AND status IN ('draft', 'pending')`, [org]);
       if (n) throw new BadRequestException(`يوجد ${n} مستند لم يصدر بعد. أصدرها أو ألغها قبل تغيير وضع الشركة الضريبي`);
     }
     const vatEffectiveFrom = dto.vatEffectiveFrom ?? null;
-    const bank = dto.paymentCashAccountId ? await this.core.paymentBank(org, dto.paymentCashAccountId) : null;
-    if (dto.paymentCashAccountId && !bank) throw new BadRequestException('الحساب البنكي للسداد غير موجود أو موقوف أو ليس حسابًا بنكيًا');
+    const paymentCashAccountId = dto.paymentCashAccountId === undefined ? s.paymentCashAccountId : dto.paymentCashAccountId;
+    const bank = paymentCashAccountId ? await this.core.paymentBank(org, paymentCashAccountId) : null;
+    if (paymentCashAccountId && !bank && paymentCashAccountId !== s.paymentCashAccountId) throw new BadRequestException('الحساب البنكي للسداد غير موجود أو موقوف أو ليس حسابًا بنكيًا');
     const next: Partial<BlSettings> = {
-      vatEffectiveFrom, paymentCashAccountId: dto.paymentCashAccountId ?? null,
+      vatEffectiveFrom, paymentCashAccountId: paymentCashAccountId ?? null,
       mode: dto.mode, sellerName: dto.sellerName ?? null, sellerNameEn: dto.sellerNameEn ?? null, vatNumber, idType: dto.idType ?? null, idNumber: cleanDigits(dto.idNumber),
       address, vatRate: r2(dto.vatRate), receivablesAccountId: dto.receivablesAccountId ?? null, vatOutputAccountId: dto.vatOutputAccountId ?? null,
       revenueAccountId: dto.revenueAccountId ?? null, customerCategoryId: dto.customerCategoryId ?? null, analyticId: dto.analyticId ?? null,
       paymentDays: dto.paymentDays, terms: dto.terms ?? null, separateIssuer: dto.separateIssuer ?? s.separateIssuer,
+      badDebtAccountId: dto.badDebtAccountId === undefined ? s.badDebtAccountId : dto.badDebtAccountId, paymentTerm: dto.paymentTerm ?? s.paymentTerm,
+      reminders: dto.reminders ? { enabled: dto.reminders.enabled, beforeDays: dto.reminders.beforeDays, afterDays: [...new Set(dto.reminders.afterDays)].sort((x, y) => x - y) } : s.reminders,
     };
     const bankBefore = s.paymentCashAccountId ? await this.core.paymentBank(org, s.paymentCashAccountId) : null;
-    const bankLabel = (b: { bankName: string | null; accountName: string; iban: string | null } | null) => (b ? `${b.accountName}${b.iban ? ` (آيبان ينتهي بـ ${b.iban.slice(-4)})` : ''}` : null);
+    const bankLabel = (b: { accountName: string; iban: string | null } | null) => (b ? `${b.accountName}${b.iban ? ` (آيبان ينتهي بـ ${b.iban.slice(-4)})` : ''}` : null);
     const note = diffNote({ ...s, paymentCashAccountId: bankLabel(bankBefore) } as never, { ...next, paymentCashAccountId: bankLabel(bank) } as never, {
       mode: 'الوضع', sellerName: 'اسم الشركة', sellerNameEn: 'الاسم بالإنجليزية', vatNumber: 'الرقم الضريبي', idType: 'نوع المعرّف', idNumber: 'رقم المعرّف',
       address: 'العنوان الوطني', vatRate: 'نسبة الضريبة', receivablesAccountId: 'حساب العملاء', vatOutputAccountId: 'حساب ضريبة المخرجات', revenueAccountId: 'حساب الإيراد',
       customerCategoryId: 'تصنيف العملاء', analyticId: 'مركز التكلفة', paymentDays: 'مدة السداد', terms: 'الشروط', separateIssuer: 'فصل المُعدّ عن المُصدِر',
+      badDebtAccountId: 'حساب الديون المعدومة', paymentTerm: 'شرط الدفع', reminders: 'تذكير العملاء',
       vatEffectiveFrom: 'تاريخ نفاذ التسجيل', paymentCashAccountId: 'الحساب البنكي في الفاتورة',
     });
     await this.db.transaction(async (em) => {
       // قفل الإعدادات وسلسلة الإصدار: لا يصدر مستند أثناء فحص تاريخ النفاذ وحفظه
       const locked = await em.getRepository(BlSettings).createQueryBuilder('s').setLock('pessimistic_write').where('s.organization_id = :org', { org }).getOneOrFail();
       await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`bl_icv:${org}`]);
+      // تغيّر الوضع أثناء الحفظ (مثل تفعيل الإرسال لمنصة «فاتورة» من شاشة الربط): لا يُكتب فوقه
+      if (locked.mode === 'integrated') throw new BadRequestException('الشركة مربوطة مع منصة «فاتورة»، فتُعدّل بياناتها الضريبية من شاشة الربط');
+      if (locked.mode !== s.mode) throw new ConflictException('تغيّرت إعدادات الفوترة أثناء الحفظ. أعد فتح الصفحة وحاول مرة أخرى');
       // كلما كانت النتيجة «مسجلة» يُفحص التاريخ مقابل كل المستندات الصادرة، ولو لم يتغير التاريخ (حفظ بوضع آخر ثم العودة)
       if (dto.mode === 'registered') await this.assertEffectiveDate(org, vatEffectiveFrom, em);
       await em.getRepository(BlSettings).update({ organizationId: org }, {
@@ -173,7 +194,7 @@ export class BillingOpsService {
   }
 
   /**
-   * تغيير تاريخ نفاذ التسجيل لا يجعل مستندًا صادرًا مخالفًا له: لا فاتورة ضريبية صادرة قبل التاريخ الجديد،
+   * تاريخ نفاذ التسجيل لا يجعل مستندًا صادرًا مخالفًا له: لا فاتورة ضريبية صادرة قبله،
    * ولا فاتورة عادية صادرة بعده (والإشعارات تتبع فاتورتها الأصلية فلا تدخل في الفحص).
    */
   private async assertEffectiveDate(org: string, from: string | null, em: EntityManager = this.db.manager) {
@@ -203,9 +224,9 @@ export class BillingOpsService {
          COUNT(*) FILTER (WHERE status = 'draft')::int AS drafts,
          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
          COUNT(*) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial'))::int AS open,
-         COALESCE(SUM(total + debited_amount - credited_amount - paid_amount) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial')), 0)::float AS outstanding,
+         COALESCE(SUM(total + debited_amount - credited_amount - paid_amount - written_off_amount) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial')), 0)::float AS outstanding,
          COUNT(*) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial') AND due_date < $5)::int AS overdue,
-         COALESCE(SUM(total + debited_amount - credited_amount - paid_amount) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial') AND due_date < $5), 0)::float AS "overdueAmount"
+         COALESCE(SUM(total + debited_amount - credited_amount - paid_amount - written_off_amount) FILTER (WHERE kind = 'invoice' AND status IN ('issued', 'partial') AND due_date < $5), 0)::float AS "overdueAmount"
          FROM bl_documents WHERE organization_id = $1`, [org, ISSUED, monthStart, yearStart, today]);
     const monthly: { m: string; sales: number; vat: number }[] = await this.db.query(
       `SELECT to_char(issue_date, 'YYYY-MM') AS m, SUM(CASE WHEN kind = 'credit_note' THEN -taxable ELSE taxable END)::float AS sales,
@@ -261,6 +282,10 @@ export class BillingOpsService {
       `SELECT COALESCE(SUM(l.credit - l.debit), 0) AS v FROM acc_vouchers v JOIN acc_entries e ON e.voucher_id = v.id AND e.organization_id = v.organization_id
          JOIN acc_entry_lines l ON l.entry_id = e.id
         WHERE v.organization_id = $1 AND v.source_type = 'billing' AND e.status = 'posted' AND e.document_date <= $2 AND l.account_id = $3`, [org, asOf, s.receivablesAccountId]);
+    // الديون المعدومة المعتمدة بقيودها المرحّلة (قيد يملكه نظام الفوترة: دائن الذمم)
+    const [woff] = await this.db.query(
+      `SELECT COALESCE(SUM(w.amount), 0) AS v FROM bl_writeoffs w JOIN acc_entries e ON e.id = w.entry_id AND e.organization_id = w.organization_id
+        WHERE w.organization_id = $1 AND w.status = 'approved' AND e.status = 'posted' AND e.document_date <= $2`, [org, asOf]);
     const foreign: { account_id: string; entry_id: string; entry_no: number; date: string; description: string; amount: string }[] = await this.db.query(
       `SELECT l.account_id, e.id AS entry_id, e.entry_no, to_char(e.document_date, 'YYYY-MM-DD') AS date, e.description, (l.debit - l.credit) AS amount
          FROM acc_entry_lines l JOIN acc_entries e ON e.id = l.entry_id LEFT JOIN acc_vouchers v ON v.id = e.voucher_id
@@ -268,7 +293,7 @@ export class BillingOpsService {
           AND e.source <> 'billing' AND NOT (e.source = 'voucher' AND COALESCE(v.source_type, '') = 'billing')
         ORDER BY e.document_date, e.entry_no LIMIT 200`, [org, asOf, accIds]);
     const rows = [
-      { id: s.receivablesAccountId, kind: 'receivables', kindLabel: 'حساب الذمم المدينة (العملاء)', sign: 1, sub: r2(Number(docs.ar) - Number(paid.v)), what: 'المتبقي على الفواتير الصادرة بعد الإشعارات والتحصيل' },
+      { id: s.receivablesAccountId, kind: 'receivables', kindLabel: 'حساب الذمم المدينة (العملاء)', sign: 1, sub: r2(Number(docs.ar) - Number(paid.v) - Number(woff.v)), what: 'المتبقي على الفواتير الصادرة بعد الإشعارات والتحصيل والديون المعدومة' },
       { id: s.vatOutputAccountId, kind: 'vat', kindLabel: 'حساب ضريبة المخرجات', sign: -1, sub: r2(Number(docs.vat)), what: 'ضريبة الفواتير والإشعارات الصادرة' },
     ].filter((r) => r.id);
     // إن كان الحساب نفسه للغرضين (حالة نادرة) تُجمع المقارنة في سطر واحد

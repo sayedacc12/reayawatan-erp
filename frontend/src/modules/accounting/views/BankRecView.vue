@@ -10,7 +10,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import VoucherForm from '../components/VoucherForm.vue';
 import { dt, money, monthName, sar } from '../lib';
-import '../../projects/projects.css';
+import '../../../shared/module.css';
 import '../acc.css';
 
 interface Line {

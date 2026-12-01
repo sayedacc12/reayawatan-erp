@@ -11,6 +11,7 @@ const LINKS = [
   { field: 'receivablesAccountId', prefix: '11402001', nature: 'assets' },
   { field: 'vatOutputAccountId', prefix: '21305001', nature: 'liabilities' },
   { field: 'revenueAccountId', prefix: '31101001', nature: 'revenue' },
+  { field: 'badDebtAccountId', prefix: '41404', nature: 'expenses' },
 ] as const;
 
 /**
@@ -56,8 +57,9 @@ export class BillingStarter implements StarterPack {
     for (const l of LINKS) {
       if (s[l.field]) continue;
       const [acc] = await this.db.query(
-        `SELECT id FROM acc_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active AND nature = $2 AND code LIKE $3 ORDER BY code LIMIT 1`,
-        [org, l.nature, l.prefix + '%']);
+        `SELECT id FROM acc_accounts WHERE organization_id = $1 AND kind = 'sub' AND is_active AND nature = $2 AND code LIKE $3
+           AND NOT (requires_analytic AND $4) ORDER BY code LIMIT 1`,
+        [org, l.nature, l.prefix + '%', l.field === 'badDebtAccountId' && !s.analyticId]);
       if (acc) fill[l.field] = acc.id;
     }
     if (!s.customerCategoryId) {

@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router';
 import { api } from '../../../api';
 import { useToast } from '../../../stores/toast';
 import { dt, money, monthName, sar } from '../lib';
-import '../../projects/projects.css';
+import '../../../shared/module.css';
 import '../acc.css';
 
 interface Hist { id: string; month: string; seq: number; status: string; statusLabel: string; statementClosing: number | null; bookClosing: number | null; approvedAt: string | null; approvedByName: string | null; difference: number | null }

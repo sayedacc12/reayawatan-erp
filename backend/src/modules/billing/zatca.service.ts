@@ -5,11 +5,12 @@ import { OrgUser } from '../../core/auth/decorators';
 import { BILLING_PERMISSIONS as P } from './billing.manifest';
 import { BillingCore, blToday, computeDoc, diffNote, docCode, logEntry } from './billing-core.service';
 import {
-  BlDocument, BlSettings, BlZatca, DOC_KINDS, DOC_TYPES, DocKind, LogEntry, ZATCA_ENVS, ZATCA_STAGES, ZatcaCheck, ZatcaEnv,
+  BILLING_MODES, BlDocument, BlSettings, BlZatca, DOC_KINDS, DOC_TYPES, DocKind, LogEntry, ZATCA_ENVS, ZATCA_STAGES, ZatcaCheck, ZatcaEnv,
 } from './entities/billing.entity';
 import { CheckResponse, ZatcaApi, ZatcaApiError } from './einvoice/zatca-api';
 import { buildCsr, certBody, certInfo, certMatchesKey, generateKeys, seal, unseal } from './einvoice/zatca-crypto';
 import { FIRST_PIH, UblInput, signInvoice } from './einvoice/ubl';
+import { returningRows } from './zatca-send.service';
 
 const can = (a: OrgUser, code: string) => a.isSuperadmin || a.permissions.includes(code);
 /** وقت الإصدار بتوقيت الرياض HH:mm:ss */
@@ -34,7 +35,7 @@ const SAMPLE_BUYER = {
  * 1) رمز OTP من بوابة «فاتورة» ← مفتاح الشركة وطلب الشهادة ← شهادة الامتثال.
  * 2) فحوص الامتثال: ستة مستندات تجريبية موقّعة تُرسل للمنصة.
  * 3) شهادة الإنتاج. بعدها يُوقّع كل مستند ضريبي عند إصداره، ويُبنى ملفه وسلسلة بصماته ورمز QR بحقوله التسعة.
- * الإرسال الفعلي للمستندات (التخليص والإبلاغ) في المرحلة الثالثة.
+ * 4) تفعيل الإرسال (المرحلة الثالثة): وضع الجمعية «مربوطة»، فتُخلَّص الضريبية عند إصدارها ويُبلَّغ عن المبسطة (ZatcaSender).
  */
 @Injectable()
 export class ZatcaService {
@@ -76,7 +77,7 @@ export class ZatcaService {
       env: z.env, envLabel: ZATCA_ENVS[z.env], envs: ZATCA_ENVS, stage: z.stage, stageLabel: ZATCA_STAGES[z.stage], stages: ZATCA_STAGES,
       egsSerial: z.egsSerial, commonName: z.commonName, certificate, checks: z.checks, lastError: z.lastError, signed,
       chainStarted: !!z.lastHash, problems: this.problems(s), log: [...z.log].reverse().slice(0, 50),
-      sending: false,
+      sending: s.mode === 'integrated', canSend: z.stage === 'production' && s.mode === 'registered',
     };
   }
 
@@ -110,10 +111,49 @@ export class ZatcaService {
     if (this.running.has(a.organizationId)) throw new ConflictException('خطوات الربط جارية الآن. انتظر حتى تنتهي');
     const z = await this.row(a.organizationId);
     if (z.stage === 'none' && !z.privateKeyEnc) throw new ConflictException('لا يوجد ربط لإلغائه');
+    const s = await this.core.settings(a.organizationId);
+    if (s.mode === 'integrated') throw new ConflictException('أوقف إرسال المستندات للمنصة أولًا، ثم ألغِ الربط');
+    const [{ n }] = await this.db.query(`SELECT COUNT(*)::int AS n FROM bl_documents WHERE organization_id = $1 AND zatca_status IN ('pending', 'clearing')`, [a.organizationId]);
+    if (n) throw new ConflictException(`يوجد ${n} مستند لم يكتمل إرساله للمنصة بشهادة الربط الحالية. أرسلها من «متابعة الإرسال» قبل إلغاء الربط`);
     await this.save(a.organizationId, {
       stage: 'none', privateKeyEnc: null, csr: null, complianceCert: null, complianceSecretEnc: null, complianceRequestId: null,
       productionCert: null, productionSecretEnc: null, certExpiresAt: null, checks: [], lastError: null,
     }, logEntry('إلغاء الربط والبدء من جديد', a.fullName, `${reason} (كانت المرحلة: ${ZATCA_STAGES[z.stage]})`));
+    return this.status(a);
+  }
+
+  /**
+   * تفعيل إرسال المستندات للمنصة أو إيقافه. التفعيل بعد شهادة الإنتاج فقط، ويجعل وضع الجمعية «مربوطة بمنصة فاتورة».
+   * المستندات الموقّعة قبل التفعيل في البيئة نفسها تدخل طابور الإرسال، وما وُقّع في بيئة أخرى يبقى تجريبيًا لا يُرسل.
+   * الإيقاف يعيد الوضع «مسجلة في الضريبة»، ويستمر إرسال ما في الطابور.
+   */
+  async setSending(a: OrgUser, on: boolean, reason: string) {
+    this.assertSettings(a);
+    const org = a.organizationId;
+    await this.db.transaction(async (em) => {
+      const s = await em.getRepository(BlSettings).createQueryBuilder('s').setLock('pessimistic_write').where('s.organization_id = :org', { org }).getOne();
+      const z = await em.getRepository(BlZatca).createQueryBuilder('z').setLock('pessimistic_write').where('z.organization_id = :org', { org }).getOne();
+      if (!s || !z) throw new ConflictException('أكمل إعدادات الفوترة والربط أولًا');
+      const next = on ? 'integrated' : 'registered';
+      if (s.mode === next) throw new ConflictException(on ? 'الإرسال مفعّل بالفعل' : 'الإرسال غير مفعّل');
+      if (on && (z.stage !== 'production' || s.mode !== 'registered')) throw new ConflictException('يُفعّل الإرسال بعد اكتمال الربط والحصول على شهادة الإنتاج');
+      if (on && z.certExpiresAt && z.certExpiresAt.getTime() < Date.now()) throw new ConflictException('انتهت شهادة الربط. جدّدها قبل تفعيل الإرسال');
+      const [{ n }] = await em.query(`SELECT COUNT(*)::int AS n FROM bl_documents WHERE organization_id = $1 AND status = 'pending'`, [org]);
+      if (n) throw new BadRequestException(`يوجد ${n} مستند بانتظار الإصدار. أصدرها أو أعدها للمسودة قبل تغيير الإرسال`);
+      let queued = 0;
+      if (on) {
+        const r = returningRows<{ q: boolean }>(await em.query(
+          `UPDATE bl_documents SET zatca_status = CASE WHEN signed_env = $2 THEN 'pending' ELSE 'skipped' END, zatca_next_at = NULL
+            WHERE organization_id = $1 AND zatca_status = 'not_sent' RETURNING (signed_env = $2) AS q`, [org, z.env]));
+        queued = r.filter((x) => x.q).length;
+      }
+      const action = on ? 'تفعيل إرسال المستندات لمنصة «فاتورة»' : 'إيقاف إرسال المستندات لمنصة «فاتورة»';
+      const note = `${reason}${on ? ` (البيئة: ${ZATCA_ENVS[z.env]}${queued ? `، ودخل الطابور ${queued} مستند موقّع سابقًا` : ''})` : ''}`;
+      await em.getRepository(BlSettings).update({ organizationId: org }, {
+        mode: next, log: [...s.log, logEntry(action, a.fullName, diffNote({ mode: BILLING_MODES[s.mode] }, { mode: BILLING_MODES[next] }, { mode: 'الوضع' }))].slice(-200), updatedAt: new Date(),
+      });
+      await em.getRepository(BlZatca).update({ organizationId: org }, { log: [...z.log, logEntry(action, a.fullName, note)].slice(-200), updatedAt: new Date() });
+    });
     return this.status(a);
   }
 
@@ -247,7 +287,8 @@ export class ZatcaService {
 
   /** ملف المستند الموقّع للتنزيل */
   async xml(org: string, id: string) {
-    const [d] = await this.db.query('SELECT kind, doc_no AS "docNo", xml FROM bl_documents WHERE organization_id = $1 AND id = $2', [org, id]);
+    // بعد التخليص تُسلّم النسخة المختومة من المنصة، فهي النسخة النظامية
+    const [d] = await this.db.query('SELECT kind, doc_no AS "docNo", COALESCE(cleared_xml, xml) AS xml FROM bl_documents WHERE organization_id = $1 AND id = $2', [org, id]);
     if (!d) throw new NotFoundException('المستند غير موجود');
     if (!d.xml) throw new NotFoundException('لا يوجد ملف إلكتروني موقّع لهذا المستند');
     return { name: `${docCode(d.kind, d.docNo)}.xml`, xml: d.xml as string };

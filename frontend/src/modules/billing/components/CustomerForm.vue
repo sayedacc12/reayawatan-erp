@@ -13,6 +13,7 @@ const c = props.customer;
 const f = ref<any>({
   kind: c?.kind ?? 'business', name: c?.name ?? '', nameEn: c?.nameEn ?? '', vatNumber: c?.vatNumber ?? '', idType: c?.idType ?? '', idNumber: c?.idNumber ?? '',
   address: { ...emptyAddress(), ...(c?.address ?? {}) }, phone: c?.phone ?? '', email: c?.email ?? '', isActive: c?.isActive ?? true, notes: c?.notes ?? '',
+  paymentTerm: c?.paymentTerm ?? '', paymentDays: c?.paymentDays ?? null, creditLimit: c?.creditLimit ?? null, salespersonId: c?.salespersonId ?? '',
 });
 async function save() {
   busy.value = true;
@@ -21,6 +22,8 @@ async function save() {
     const json = {
       kind: x.kind, name: x.name, nameEn: x.nameEn || null, vatNumber: x.vatNumber || null, idType: x.idType || null, idNumber: x.idNumber || null,
       address: addressPayload(x.address), phone: x.phone || null, email: x.email || null, isActive: x.isActive, notes: x.notes || null,
+      paymentTerm: x.paymentTerm || null, paymentDays: x.paymentTerm === 'net' && x.paymentDays !== null && x.paymentDays !== '' ? Number(x.paymentDays) : null,
+      creditLimit: x.creditLimit === null || x.creditLimit === '' ? null : Number(x.creditLimit), salespersonId: x.salespersonId || null,
     };
     const r = c ? await api(`/billing/customers/${c.id}`, { method: 'PUT', json }) : await api('/billing/customers', { method: 'POST', json });
     toast.success('حُفظ ملف العميل');
@@ -55,6 +58,17 @@ async function save() {
         <label class="field"><span>المدينة</span><input v-model="f.address.city" class="input" maxlength="120" /></label>
         <label class="field"><span>الرمز البريدي</span><input v-model="f.address.postalCode" class="input" maxlength="5" dir="ltr" /></label>
         <label class="field"><span>الرقم الإضافي</span><input v-model="f.address.additionalNo" class="input" maxlength="4" dir="ltr" /></label>
+      </div>
+      <p class="pc-sec">شروط الدفع والائتمان</p>
+      <div class="pc-fields">
+        <label class="field"><span>شرط الدفع</span>
+          <select v-model="f.paymentTerm" class="input"><option value="">الافتراضي من الإعدادات</option><option v-for="(l, k) in lk.paymentTerms" :key="k" :value="k">{{ l }}</option></select>
+        </label>
+        <label v-if="f.paymentTerm === 'net'" class="field"><span>مدة السداد (يوم)</span><input v-model.number="f.paymentDays" type="number" min="0" max="365" class="input" :placeholder="String(lk.settings.paymentDays)" /></label>
+        <label class="field"><span>حد الائتمان (ريال)</span><input v-model.number="f.creditLimit" type="number" min="0" step="0.01" class="input" placeholder="بلا حد" /><small class="pm-muted">لا تصدر فاتورة آجلة تتجاوزه</small></label>
+        <label class="field"><span>موظف المبيعات المسؤول</span>
+          <select v-model="f.salespersonId" class="input"><option value="">—</option><option v-for="u in lk.users" :key="u.id" :value="u.id">{{ u.fullName }}</option></select>
+        </label>
       </div>
       <label class="field"><span>ملاحظات</span><textarea v-model="f.notes" class="input" rows="2" maxlength="1000" /></label>
       <label v-if="c" class="field" style="flex-direction: row; gap: 8px; align-items: center"><input v-model="f.isActive" type="checkbox" /> <span>نشط</span></label>

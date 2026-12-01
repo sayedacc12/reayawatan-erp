@@ -115,6 +115,8 @@ describe('Billing: VAT start date, bank details on invoices and the quarterly VA
     const ok = (await http.put(`${B}/settings`).set(as(pre.admin)).send({ ...pre.settings, vatEffectiveFrom: tomorrow, paymentCashAccountId: pre.bank }).expect(200)).body;
     expect(ok.settings).toMatchObject({ mode: 'registered', vatEffectiveFrom: tomorrow, paymentCashAccountId: pre.bank });
     expect(ok.settings.log.at(-1).note).toContain('آيبان ينتهي بـ 7519');
+    // قائمة الحسابات في شاشات الفوترة تعرض آخر 4 أرقام من الآيبان فقط
+    expect(ok.cashAccounts.find((c: { id: string }) => c.id === pre.bank).iban).toBe('…7519');
     expect(ok.effectiveMode).toBe('unregistered');
     expect(ok.readiness.vat).toMatchObject({ effectiveFrom: tomorrow, activeToday: false });
     expect(ok.readiness.vat.note).toContain(tomorrow);

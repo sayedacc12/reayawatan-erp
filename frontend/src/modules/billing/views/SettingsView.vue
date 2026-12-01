@@ -3,16 +3,16 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../../../api';
 import ModulePermissionsPane from '../../../components/ModulePermissionsPane.vue';
+import StarterSettings from '../../../components/StarterSettings.vue';
 import { useToast } from '../../../stores/toast';
 import { addressPayload, billingLookups, emptyAddress, fmtDateTime } from '../lib';
 import '../../../shared/module.css';
 import '../../procurement/procurement.css';
 import '../billing.css';
-import StarterSettings from '../../../components/StarterSettings.vue';
 
 const toast = useToast();
 const lk = ref<any>(null);
-const tab = ref<'general' | 'accounts' | 'permissions'>('general');
+const tab = ref<'general' | 'accounts' | 'collections' | 'permissions'>('general');
 const busy = ref(false);
 const f = ref<any>(null);
 function fill(l: any) {
@@ -21,7 +21,9 @@ function fill(l: any) {
     mode: s.mode === 'integrated' ? 'registered' : s.mode, sellerName: s.sellerName ?? '', sellerNameEn: s.sellerNameEn ?? '', vatNumber: s.vatNumber ?? '', idType: s.idType ?? '', idNumber: s.idNumber ?? '',
     address: { ...emptyAddress(), ...(s.address ?? {}) }, vatRate: s.vatRate, receivablesAccountId: s.receivablesAccountId ?? '', vatOutputAccountId: s.vatOutputAccountId ?? '',
     revenueAccountId: s.revenueAccountId ?? '', customerCategoryId: s.customerCategoryId ?? '', analyticId: s.analyticId ?? '', paymentDays: s.paymentDays, terms: s.terms ?? '',
-    separateIssuer: s.separateIssuer ?? true, vatEffectiveFrom: s.vatEffectiveFrom ?? '', paymentCashAccountId: s.paymentCashAccountId ?? '',
+    separateIssuer: s.separateIssuer ?? true, paymentTerm: s.paymentTerm ?? 'net', badDebtAccountId: s.badDebtAccountId ?? '',
+    vatEffectiveFrom: s.vatEffectiveFrom ?? '', paymentCashAccountId: s.paymentCashAccountId ?? '',
+    reminders: { enabled: !!s.reminders?.enabled, beforeDays: s.reminders?.beforeDays ?? 3, afterDays: (s.reminders?.afterDays ?? [1, 7, 30]).join('، ') },
   };
 }
 onMounted(async () => {
@@ -46,7 +48,12 @@ async function save() {
         mode: x.mode, sellerName: x.sellerName || null, sellerNameEn: x.sellerNameEn || null, vatNumber: x.vatNumber || null, idType: x.idType || null, idNumber: x.idNumber || null,
         address: addressPayload(x.address), vatRate: Number(x.vatRate), receivablesAccountId: x.receivablesAccountId || null, vatOutputAccountId: x.vatOutputAccountId || null,
         revenueAccountId: x.revenueAccountId || null, customerCategoryId: x.customerCategoryId || null, analyticId: x.analyticId || null, paymentDays: Number(x.paymentDays), terms: x.terms || null,
-        separateIssuer: !!x.separateIssuer, vatEffectiveFrom: x.vatEffectiveFrom || null, paymentCashAccountId: x.paymentCashAccountId || null,
+        separateIssuer: !!x.separateIssuer, paymentTerm: x.paymentTerm, badDebtAccountId: x.badDebtAccountId || null,
+        vatEffectiveFrom: x.vatEffectiveFrom || null, paymentCashAccountId: x.paymentCashAccountId || null,
+        reminders: {
+          enabled: !!x.reminders.enabled, beforeDays: Number(x.reminders.beforeDays) || 0,
+          afterDays: [...new Set(String(x.reminders.afterDays).split(/[^\d]+/).filter(Boolean).map(Number))].sort((a, b) => a - b).slice(0, 6),
+        },
       },
     });
     lk.value = r;
@@ -78,6 +85,7 @@ async function save() {
     <div class="pc-tabs">
       <button :class="{ on: tab === 'general' }" @click="tab = 'general'">الشركة والضريبة</button>
       <button :class="{ on: tab === 'accounts' }" @click="tab = 'accounts'">الربط المالي</button>
+      <button :class="{ on: tab === 'collections' }" @click="tab = 'collections'">التحصيل والتذكير</button>
       <button :class="{ on: tab === 'permissions' }" @click="tab = 'permissions'">الصلاحيات</button>
       <RouterLink to="/billing/zatca" class="pc-tab-link">الربط مع «فاتورة»</RouterLink>
     </div>
@@ -87,7 +95,7 @@ async function save() {
         <div class="pc-check">
           <label v-for="(l, k) in lk.modes" :key="k" :class="['bl-mode', { on: f.mode === String(k), off: String(k) === 'integrated' }]">
             <input v-model="f.mode" type="radio" :value="String(k)" :disabled="String(k) === 'integrated'" /> <span>{{ l }}</span>
-            <small v-if="String(k) === 'integrated'" class="pm-muted">يُفعّل مع إرسال الفواتير للمنصة (المرحلة القادمة)</small>
+            <small v-if="String(k) === 'integrated'" class="pm-muted">يُفعّل من شاشة الربط مع «فاتورة» بعد الحصول على شهادة الإنتاج</small>
           </label>
         </div>
         <p class="pc-sec">بيانات الشركة في الفاتورة</p>
@@ -112,12 +120,27 @@ async function save() {
         <p class="pc-sec">الفوترة</p>
         <div class="pc-fields">
           <label class="field"><span>الحساب البنكي في الفاتورة للسداد</span><select v-model="f.paymentCashAccountId" class="input"><option value="">لا يظهر حساب بنكي</option><option v-for="c in banks" :key="c.id" :value="c.id">{{ c.name }}{{ c.iban ? ` · ${c.iban}` : '' }}</option></select><small class="pm-muted">اختر الحساب من «البنوك والصناديق» في النظام المالي. يظهر البنك واسم الحساب والآيبان في الفاتورة والإشعار المدين.</small></label>
+          <label class="field"><span>شرط الدفع الافتراضي</span><select v-model="f.paymentTerm" class="input"><option v-for="(l, k) in lk.paymentTerms" :key="k" :value="k">{{ l }}</option></select></label>
           <label class="field"><span>مدة السداد الافتراضية (يوم)</span><input v-model.number="f.paymentDays" type="number" min="0" max="365" class="input" required /></label>
           <label class="field wide"><span>شروط تظهر أسفل الفاتورة</span><textarea v-model="f.terms" class="input" rows="2" maxlength="2000" /></label>
         </div>
         <p class="pc-sec">الرقابة الداخلية</p>
         <label class="bl-mode" :class="{ on: f.separateIssuer }"><input v-model="f.separateIssuer" type="checkbox" /> <span>يصدر الفاتورة موظف غير الذي أعدّها (فصل المهام)</span></label>
         <p class="pm-muted" style="font-size: .82rem; margin: 6px 0 0">يُحدد حسب نظام الرقابة الداخلية للشركة. عند إلغائه يستطيع من لديه صلاحية الإصدار أن يصدر ما أعدّه بنفسه، ويبقى ذلك مسجلًا في سجل المستند.</p>
+      </template>
+      <template v-else-if="tab === 'collections'">
+        <p class="pc-sec">تذكير العملاء بالبريد</p>
+        <label class="bl-mode" :class="{ on: f.reminders.enabled }"><input v-model="f.reminders.enabled" type="checkbox" /> <span>إرسال تذكير آلي للعملاء الذين لهم بريد في ملفاتهم</span></label>
+        <div v-if="f.reminders.enabled" class="pc-fields" style="margin-top: 10px">
+          <label class="field"><span>قبل الاستحقاق بـ (يوم)</span><input v-model.number="f.reminders.beforeDays" type="number" min="0" max="60" class="input" /><small class="pm-muted">0 بلا تذكير قبل الاستحقاق</small></label>
+          <label class="field"><span>بعد الاستحقاق في الأيام</span><input v-model="f.reminders.afterDays" class="input" placeholder="1، 7، 30" /><small class="pm-muted">مثل: 1، 7، 30 (تذكير واحد لكل قسط في كل مرحلة)</small></label>
+        </div>
+        <p class="pm-muted" style="font-size: .82rem; margin: 6px 0 0">يُسجل كل تذكير في متابعات العميل. ويمكن التذكير يدويًا بالبريد أو بواتساب من الفاتورة أو من شاشة التحصيل.</p>
+        <p class="pc-sec">إعدام الديون</p>
+        <div class="pc-fields">
+          <label class="field"><span>حساب مصروف الديون المعدومة</span><select v-model="f.badDebtAccountId" class="input"><option value="">اختر…</option><option v-for="a in accounts('expenses')" :key="a.id" :value="a.id">{{ a.code }} · {{ a.name }}</option></select></label>
+        </div>
+        <p class="pm-muted" style="font-size: .82rem; margin: 6px 0 0">قيد الإعدام عند اعتماده: مدين هذا الحساب، ودائن حساب العملاء. ويعتمد الطلب موظف غير الذي قدّمه.</p>
       </template>
       <template v-else>
         <p class="pm-muted" style="font-size: .86rem">قيد كل فاتورة صادرة: مدين حساب العملاء بالإجمالي، ودائن حساب الإيراد (أو حساب الصنف) وحساب ضريبة المخرجات. والإشعار الدائن عكسه. والتحصيل بسند قبض: مدين البنك أو الصندوق، ودائن حساب العملاء.</p>

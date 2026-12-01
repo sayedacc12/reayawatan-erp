@@ -128,6 +128,34 @@ export interface DocLine {
   refLineId: string | null;
 }
 
+/**
+ * شروط الدفع: cash نقدًا عند الإصدار (يستحق يوم الإصدار)، net آجل بعدد أيام من تاريخ الإصدار،
+ * installments أقساط متساوية كل عدد من الأشهر يبدأ أولها بعد عدد الأيام.
+ */
+export const PAYMENT_TERMS = { cash: 'نقدًا عند الإصدار', net: 'آجل بعدد أيام', installments: 'على أقساط' } as const;
+export type PaymentTerm = keyof typeof PAYMENT_TERMS;
+
+/** قسط في الفاتورة: يُحسب عند الإصدار من شروط الدفع، والمحصّل يُوزع على الأقساط بالأقدم */
+export interface Installment { no: number; dueDate: string; amount: number }
+
+/** تذكير العملاء بالبريد قبل الاستحقاق وبعده */
+export interface ReminderSettings { enabled: boolean; beforeDays: number; afterDays: number[] }
+export const DEFAULT_REMINDERS: ReminderSettings = { enabled: false, beforeDays: 3, afterDays: [1, 7, 30] };
+
+/** متابعة التحصيل مع العميل */
+export const FOLLOWUP_KINDS = {
+  call: 'اتصال', visit: 'زيارة', email: 'بريد إلكتروني', whatsapp: 'واتساب', promise: 'وعد بالسداد', note: 'ملاحظة', reminder: 'تذكير آلي',
+} as const;
+export type FollowupKind = keyof typeof FOLLOWUP_KINDS;
+
+export const QUOTE_STATUS = {
+  draft: 'مسودة', sent: 'مرسل للعميل', accepted: 'مقبول', rejected: 'مرفوض', expired: 'منتهي الصلاحية', converted: 'حُوّل لفاتورة', cancelled: 'ملغي',
+} as const;
+export type QuoteStatus = keyof typeof QUOTE_STATUS;
+
+export const WRITEOFF_STATUS = { pending: 'بانتظار الاعتماد', approved: 'معتمد', rejected: 'مرفوض' } as const;
+export type WriteoffStatus = keyof typeof WRITEOFF_STATUS;
+
 /** ملخص الضريبة لكل فئة ونسبة */
 export interface VatBreakdown { category: VatCategory; rate: number; reasonCode: string | null; reasonText: string | null; taxable: number; vat: number }
 
@@ -197,6 +225,17 @@ export class BlSettings {
   @Column({ name: 'payment_days', type: 'int', default: 30 })
   paymentDays!: number;
 
+  /** حساب مصروف الديون المعدومة (لقيد إعدام الدين) */
+  @Column({ name: 'bad_debt_account_id', type: 'uuid', nullable: true })
+  badDebtAccountId!: string | null;
+
+  /** شرط الدفع الافتراضي للعملاء الجدد والفواتير */
+  @Column({ name: 'payment_term', type: 'varchar', length: 14, default: 'net' })
+  paymentTerm!: PaymentTerm;
+
+  @Column({ type: 'jsonb', default: () => `'${JSON.stringify(DEFAULT_REMINDERS)}'` })
+  reminders!: ReminderSettings;
+
   /** فصل المُعدّ عن المُصدِر: قرار من نظام الرقابة الداخلية لكل جمعية، ومفعّل افتراضيًا */
   @Column({ name: 'separate_issuer', type: 'boolean', default: true })
   separateIssuer!: boolean;
@@ -256,6 +295,21 @@ export class BlCustomer {
   /** الشريك المقابل في النظام المالي (حساب الذمم) */
   @Column({ name: 'partner_id', type: 'uuid', nullable: true })
   partnerId!: string | null;
+
+  /** شروط الدفع الخاصة بالعميل (فارغة = إعدادات الجمعية) */
+  @Column({ name: 'payment_term', type: 'varchar', length: 14, nullable: true })
+  paymentTerm!: PaymentTerm | null;
+
+  @Column({ name: 'payment_days', type: 'int', nullable: true })
+  paymentDays!: number | null;
+
+  /** حد الائتمان: لا تصدر له فاتورة آجلة تتجاوز رصيده المستحق معها هذا الحد (فارغ = بلا حد) */
+  @Column({ name: 'credit_limit', type: 'numeric', precision: 16, scale: 2, transformer: num, nullable: true })
+  creditLimit!: number | null;
+
+  /** موظف المبيعات المسؤول عن العميل (مستخدم في الجمعية) */
+  @Column({ name: 'salesperson_id', type: 'uuid', nullable: true })
+  salespersonId!: string | null;
 
   @Column({ name: 'is_active', default: true })
   isActive!: boolean;
@@ -333,6 +387,7 @@ export class BlItem {
 @Index('IDX_bl_documents_ref', ['organizationId', 'refId'])
 @Index('UQ_bl_documents_icv', ['organizationId', 'icv'], { unique: true, where: 'icv IS NOT NULL' })
 @Index('UQ_bl_documents_uuid', ['uuid'], { unique: true, where: 'uuid IS NOT NULL' })
+@Index('IDX_bl_documents_zatca_queue', ['organizationId', 'zatcaNextAt'], { where: "zatca_status = 'pending'" })
 export class BlDocument {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -389,6 +444,35 @@ export class BlDocument {
   @Column({ type: 'jsonb', default: () => `'[]'` })
   breakdown!: VatBreakdown[];
 
+  @Column({ name: 'payment_term', type: 'varchar', length: 14, default: 'net' })
+  paymentTerm!: PaymentTerm;
+
+  /** أيام السداد للآجل، أو أيام القسط الأول للأقساط */
+  @Column({ name: 'payment_days', type: 'int', default: 30 })
+  paymentDays!: number;
+
+  @Column({ name: 'installment_count', type: 'int', default: 1 })
+  installmentCount!: number;
+
+  /** الأشهر بين قسط وآخر */
+  @Column({ name: 'installment_months', type: 'int', default: 1 })
+  installmentMonths!: number;
+
+  /** جدول الأقساط (يُثبت عند الإصدار من تاريخه) */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  installments!: Installment[];
+
+  /** موظف المبيعات (للمستهدفات وتقارير المبيعات) */
+  @Column({ name: 'salesperson_id', type: 'uuid', nullable: true })
+  salespersonId!: string | null;
+
+  @Column({ name: 'salesperson_name', type: 'varchar', length: 200, nullable: true })
+  salespersonName!: string | null;
+
+  /** عرض السعر الذي حُوّل لهذه الفاتورة */
+  @Column({ name: 'quotation_id', type: 'uuid', nullable: true })
+  quotationId!: string | null;
+
   /** مجموع الكمية × السعر قبل الخصم */
   @Column(money('gross'))
   gross!: number;
@@ -440,6 +524,14 @@ export class BlDocument {
   @Column(money('debited_amount'))
   debitedAmount!: number;
 
+  /** المعدوم من الدين بقيد معتمد */
+  @Column(money('written_off_amount'))
+  writtenOffAmount!: number;
+
+  /** آخر تذكير آلي أُرسل للعميل عن هذه الفاتورة (يمنع التكرار) */
+  @Column({ name: 'reminders_sent', type: 'jsonb', default: () => `'[]'` })
+  remindersSent!: string[];
+
   @Column({ type: 'varchar', length: 2000, nullable: true })
   notes!: string | null;
 
@@ -478,9 +570,27 @@ export class BlDocument {
   @Column({ name: 'signed_env', type: 'varchar', length: 12, nullable: true })
   signedEnv!: ZatcaEnv | null;
 
-  /** حالة الإرسال للمنصة: not_sent حتى تفعيل الإرسال في المرحلة الثالثة */
+  /** حالة الإرسال للمنصة: انظر ZATCA_SEND_STATUS */
   @Column({ name: 'zatca_status', type: 'varchar', length: 16, nullable: true })
-  zatcaStatus!: string | null;
+  zatcaStatus!: ZatcaSendStatus | null;
+
+  /** آخر رد من المنصة (الحالة والتحذيرات والأخطاء) */
+  @Column({ name: 'zatca_response', type: 'jsonb', nullable: true })
+  zatcaResponse!: ZatcaResponse | null;
+
+  /** النسخة المختومة من المنصة بعد التخليص (الفاتورة الضريبية): هي النسخة النظامية التي تُسلّم للعميل */
+  @Column({ name: 'cleared_xml', type: 'text', nullable: true })
+  clearedXml!: string | null;
+
+  @Column({ name: 'zatca_attempts', type: 'int', default: 0 })
+  zatcaAttempts!: number;
+
+  /** موعد المحاولة التالية لإرسال المستند المعلق */
+  @Column({ name: 'zatca_next_at', type: 'timestamptz', nullable: true })
+  zatcaNextAt!: Date | null;
+
+  @Column({ name: 'zatca_sent_at', type: 'timestamptz', nullable: true })
+  zatcaSentAt!: Date | null;
 
   /** وقت الإصدار الفعلي (يظهر في رمز QR) */
   @Column({ name: 'issued_at', type: 'timestamptz', nullable: true })
@@ -495,6 +605,17 @@ export class BlDocument {
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
 }
+
+/**
+ * حالة إرسال المستند للمنصة:
+ * not_sent موقّع قبل تفعيل الإرسال، clearing فاتورة ضريبية موقّعة محجوزة للتخليص (لم تصدر بعد)، pending في طابور الإرسال، cleared خُلّص (الضريبية)، reported أُبلغ عنه (المبسطة)،
+ * rejected رفضته المنصة (يُصحح بإشعار دائن ومستند جديد)، skipped موقّع بشهادة بيئة تجريبية فلا يُرسل.
+ */
+export const ZATCA_SEND_STATUS = {
+  not_sent: 'لم يُرسل', clearing: 'جارٍ التخليص', pending: 'بانتظار الإرسال', cleared: 'مُخلّصة من المنصة', reported: 'مُبلّغ عنها', rejected: 'رفضتها المنصة', skipped: 'تجريبية (لا تُرسل)',
+} as const;
+export type ZatcaSendStatus = keyof typeof ZATCA_SEND_STATUS;
+export interface ZatcaResponse { httpStatus: number; status: string | null; warnings: string[]; errors: string[]; at: string }
 
 export const ZATCA_ENVS = { sandbox: 'بيئة المطورين (للتجربة الفنية)', simulation: 'بيئة المحاكاة (لتجربة الشركة قبل الإنتاج)', production: 'بيئة الإنتاج (الفواتير النظامية)' } as const;
 export type ZatcaEnv = keyof typeof ZATCA_ENVS;
@@ -567,4 +688,226 @@ export class BlZatca {
   updatedAt!: Date;
 }
 
-export const BILLING_ENTITIES = [BlSettings, BlCustomer, BlItem, BlDocument, BlZatca];
+/** متابعات التحصيل: اتصال أو زيارة أو وعد بالسداد أو تذكير آلي، على العميل أو فاتورة منه */
+@Entity('bl_followups')
+@Index('IDX_bl_followups_customer', ['organizationId', 'customerId', 'createdAt'])
+@Index('IDX_bl_followups_next', ['organizationId', 'nextDate'])
+export class BlFollowup {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'customer_id', type: 'uuid' })
+  customerId!: string;
+
+  @Column({ name: 'document_id', type: 'uuid', nullable: true })
+  documentId!: string | null;
+
+  @Column({ type: 'varchar', length: 12 })
+  kind!: FollowupKind;
+
+  @Column({ type: 'varchar', length: 1000 })
+  note!: string;
+
+  /** وعد السداد: التاريخ والمبلغ */
+  @Column({ name: 'promise_date', type: 'date', nullable: true })
+  promiseDate!: string | null;
+
+  @Column({ name: 'promise_amount', type: 'numeric', precision: 16, scale: 2, transformer: num, nullable: true })
+  promiseAmount!: number | null;
+
+  /** موعد المتابعة التالية */
+  @Column({ name: 'next_date', type: 'date', nullable: true })
+  nextDate!: string | null;
+
+  /** أُغلقت المتابعة (تمت أو لم تعد لازمة) */
+  @Column({ name: 'done', default: false })
+  done!: boolean;
+
+  @Column({ name: 'created_by_id', type: 'uuid', nullable: true })
+  createdById!: string | null;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/** طلبات إعدام الديون: يطلبها موظف ويعتمدها آخر، فيُنشأ قيدها (مصروف الديون المعدومة مقابل الذمم) */
+@Entity('bl_writeoffs')
+@Index('IDX_bl_writeoffs_doc', ['organizationId', 'documentId'])
+export class BlWriteoff {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'document_id', type: 'uuid' })
+  documentId!: string;
+
+  @Column({ type: 'numeric', precision: 16, scale: 2, transformer: num })
+  amount!: number;
+
+  @Column({ type: 'varchar', length: 1000 })
+  reason!: string;
+
+  @Column({ type: 'varchar', length: 10, default: 'pending' })
+  status!: WriteoffStatus;
+
+  @Column({ name: 'requested_by_id', type: 'uuid' })
+  requestedById!: string;
+
+  @Column({ name: 'requested_by_name', type: 'varchar', length: 200 })
+  requestedByName!: string;
+
+  @Column({ name: 'decided_by_id', type: 'uuid', nullable: true })
+  decidedById!: string | null;
+
+  @Column({ name: 'decided_by_name', type: 'varchar', length: 200, nullable: true })
+  decidedByName!: string | null;
+
+  @Column({ name: 'decision_note', type: 'varchar', length: 1000, nullable: true })
+  decisionNote!: string | null;
+
+  @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
+  decidedAt!: Date | null;
+
+  @Column({ name: 'entry_id', type: 'uuid', nullable: true })
+  entryId!: string | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/** عروض الأسعار: تُعدّ وترسل للعميل، وعند قبولها تتحول لمسودة فاتورة بضغطة */
+@Entity('bl_quotations')
+@Index('UQ_bl_quotations_no', ['organizationId', 'quoteNo'], { unique: true })
+@Index('IDX_bl_quotations_customer', ['organizationId', 'customerId'])
+export class BlQuotation {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'quote_no', type: 'int' })
+  quoteNo!: number;
+
+  @Column({ name: 'customer_id', type: 'uuid', nullable: true })
+  customerId!: string | null;
+
+  /** اسم العميل المحتمل إن لم يكن مسجلًا */
+  @Column({ name: 'buyer_name', type: 'varchar', length: 250, nullable: true })
+  buyerName!: string | null;
+
+  @Column({ name: 'quote_date', type: 'date' })
+  quoteDate!: string;
+
+  @Column({ name: 'valid_until', type: 'date' })
+  validUntil!: string;
+
+  @Column({ name: 'doc_type', type: 'varchar', length: 12 })
+  docType!: DocType;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  lines!: DocLine[];
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  breakdown!: VatBreakdown[];
+
+  @Column(money('gross'))
+  gross!: number;
+
+  @Column(money('discount'))
+  discount!: number;
+
+  @Column(money('taxable'))
+  taxable!: number;
+
+  @Column(money('vat'))
+  vat!: number;
+
+  @Column(money('total'))
+  total!: number;
+
+  @Column({ name: 'payment_term', type: 'varchar', length: 14, default: 'net' })
+  paymentTerm!: PaymentTerm;
+
+  @Column({ name: 'payment_days', type: 'int', default: 30 })
+  paymentDays!: number;
+
+  @Column({ name: 'installment_count', type: 'int', default: 1 })
+  installmentCount!: number;
+
+  @Column({ name: 'installment_months', type: 'int', default: 1 })
+  installmentMonths!: number;
+
+  @Column({ name: 'salesperson_id', type: 'uuid', nullable: true })
+  salespersonId!: string | null;
+
+  @Column({ name: 'salesperson_name', type: 'varchar', length: 200, nullable: true })
+  salespersonName!: string | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'draft' })
+  status!: QuoteStatus;
+
+  @Column({ name: 'invoice_id', type: 'uuid', nullable: true })
+  invoiceId!: string | null;
+
+  @Column({ type: 'varchar', length: 2000, nullable: true })
+  notes!: string | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  log!: LogEntry[];
+
+  @Column({ name: 'created_by_id', type: 'uuid', nullable: true })
+  createdById!: string | null;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/** مستهدفات المبيعات والتحصيل الشهرية لكل موظف (user_id) أو للجمعية كلها (user_id فارغ) */
+@Entity('bl_targets')
+@Index('UQ_bl_targets', ['organizationId', 'year', 'month', 'userKey'], { unique: true })
+export class BlTarget {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ type: 'int' })
+  year!: number;
+
+  @Column({ type: 'int' })
+  month!: number;
+
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
+  userId!: string | null;
+
+  /** مفتاح الفهرس الفريد (معرّف الموظف أو «org» للجمعية كلها) لأن القيم الفارغة لا تتكرر في الفهرس */
+  @Column({ name: 'user_key', type: 'varchar', length: 40 })
+  userKey!: string;
+
+  @Column(money('sales_target'))
+  salesTarget!: number;
+
+  @Column(money('collection_target'))
+  collectionTarget!: number;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+export const BILLING_ENTITIES = [BlSettings, BlCustomer, BlItem, BlDocument, BlZatca, BlFollowup, BlWriteoff, BlQuotation, BlTarget];

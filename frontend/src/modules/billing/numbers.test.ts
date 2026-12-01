@@ -7,7 +7,8 @@ test('reads Arabic-Indic and Persian digits and the Arabic decimal separator', (
   assert.equal(num('٢'), 2);
   assert.equal(num('١٫٥'), 1.5);
   assert.equal(num('۱۲'), 12);
-  assert.equal(num('1,5'), 1.5);
+  assert.equal(num('1,500'), 1500);
+  assert.equal(num('١٬٢٠٠٫٥'), 1200.5);
   assert.equal(num(3), 3);
   assert.equal(latinNum('٢٠٠ ريال'), '200');
 });

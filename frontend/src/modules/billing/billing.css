@@ -93,3 +93,26 @@
   .bl-invoice { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .rw-inv-lines tr, .rw-inv-totals, .rw-inv-parties > div { break-inside: avoid; }
 }
+/* أعمار الديون والمستهدفات */
+.bl-aging-bar { display: flex; height: 16px; border-radius: 99px; overflow: hidden; background: var(--surface-2); margin: 6px 0 10px; }
+.bl-aging-bar i { display: block; height: 100%; transition: width .6s ease; }
+.bl-aging-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .8rem; }
+.bl-aging-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 4px; }
+.bl-goal { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 10px 0; font-size: .86rem; }
+.bl-goal > div { grid-column: 1 / -1; height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.bl-goal > div i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #818cf8, #0369a1); transition: width .6s ease; }
+.bl-buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.bl-bucket { border-radius: 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-inline-start: 4px solid var(--c); cursor: pointer; text-align: start; color: var(--text); }
+.bl-bucket.on { background: var(--surface-2); box-shadow: 0 0 0 2px var(--c) inset; }
+.bl-bucket small { display: block; color: var(--muted); font-size: .74rem; }
+.bl-bucket b { font-size: 1.1rem; }
+.bl-cell-late { color: #b91c1c; font-weight: 600; }
+.bl-tgt input { width: 92px; padding: 5px 6px; }
+.bl-tgt td, .bl-tgt th { white-space: nowrap; }
+/* بيانات السداد البنكي في الفاتورة */
+.bl-bank { margin-top: 10px; background: var(--surface-2, #f6f7f9); border-radius: 10px; padding: 10px 14px; border-inline-start: 3px solid var(--primary, #164e38); font-size: .84rem; break-inside: avoid; }
+.bl-bank h3 { margin: 0 0 4px; font-size: .8rem; }
+.bl-bank p { margin: 2px 0; }
+.rw-inv-totals .due { font-weight: 700; color: #b91c1c; }
+.rw-inv-side tr.is-late td { color: #b91c1c; }
+.rw-inv-side h3 { font-size: .86rem; margin: 0 0 6px; }

@@ -3,8 +3,9 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, downloadProtectedFile } from '../../../api';
+import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
-import { CAT_COLOR, DOC_COLOR, addressText, billingLookups, fmtDate, fmtDateTime, money, sar, today } from '../lib';
+import { BL, CAT_COLOR, DOC_COLOR, addressText, billingLookups, fmtDate, fmtDateTime, money, sar, today, waLink } from '../lib';
 import '../../../shared/module.css';
 import '../../procurement/procurement.css';
 import '../billing.css';
@@ -12,13 +13,16 @@ import '../billing.css';
 const props = defineProps<{ id: string }>();
 const router = useRouter();
 const toast = useToast();
+const session = useSession();
+const brand = ref<any>(null);
 const d = ref<any>(null);
 const lk = ref<any>(null);
 const busy = ref(false);
-type Modal = '' | 'issue' | 'return' | 'cancel' | 'collect';
+type Modal = '' | 'issue' | 'return' | 'cancel' | 'collect' | 'writeoff';
 const modal = ref<Modal>('');
 const note = ref('');
 const issueDate = ref('');
+const wo = ref<any>({ amount: 0, reason: '' });
 const pay = ref<any>({ date: today(), method: 'transfer', cashAccountId: '', amount: 0, note: '' });
 const base = () => `/billing/documents/${props.id}`;
 async function downloadXml() {
@@ -47,6 +51,7 @@ const open = (m: Modal) => {
   note.value = '';
   issueDate.value = today();
   if (m === 'collect') pay.value = { date: today(), method: 'transfer', cashAccountId: '', amount: Math.max(0, Math.round((d.value.outstanding - d.value.pendingCollect) * 100) / 100), note: '' };
+  if (m === 'writeoff') wo.value = { amount: Math.max(0, Math.round((d.value.outstanding - d.value.pendingCollect) * 100) / 100), reason: '' };
   modal.value = m;
 };
 const cashFor = computed(() => (lk.value?.cashAccounts ?? []).filter((c: any) => (pay.value.method === 'cash' ? c.kind === 'cash' : c.kind === 'bank')));
@@ -67,17 +72,50 @@ function confirm() {
   if (m === 'issue') return act('issue', { date: issueDate.value || null }, 'صدر المستند وأُنشئ قيده في النظام المالي');
   if (m === 'return') return act('return', { reason: note.value }, 'أُعيد المستند للتعديل');
   if (m === 'cancel') return act('cancel', { reason: note.value }, 'أُلغي المستند');
+  if (m === 'writeoff') return requestWriteoff();
   if (m === 'collect') {
     return act('collect', { date: pay.value.date, method: pay.value.method, cashAccountId: pay.value.cashAccountId, amount: Number(pay.value.amount), note: pay.value.note || null },
       'أُنشئ سند القبض، ويمر بمراحل اعتماد سندات القبض في النظام المالي');
   }
 }
 const submit = () => act('submit', {}, 'أُرسل المستند للإصدار');
-const TITLES: Record<string, string> = { issue: 'إصدار المستند', return: 'إعادة المستند للتعديل', cancel: 'إلغاء المستند قبل إصداره', collect: 'تحصيل بسند قبض' };
+async function requestWriteoff() {
+  busy.value = true;
+  try {
+    await api(`${base()}/writeoff`, { method: 'POST', json: { amount: Number(wo.value.amount), reason: wo.value.reason } });
+    toast.success('أُرسل طلب إعدام الدين، ويعتمده موظف آخر من شاشة التحصيل');
+    modal.value = '';
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+async function remind() {
+  busy.value = true;
+  try {
+    const r = await api<any>(`${base()}/remind`, { method: 'POST', json: {} });
+    toast.success(`أُرسل التذكير إلى ${r.to}`);
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+const TITLES: Record<string, string> = { issue: 'إصدار المستند', return: 'إعادة المستند للتعديل', cancel: 'إلغاء المستند قبل إصداره', collect: 'تحصيل بسند قبض', writeoff: 'طلب إعدام دين متعذر التحصيل' };
+const isOpen = computed(() => d.value?.kind === 'invoice' && ['issued', 'partial'].includes(d.value?.status) && d.value?.outstanding > 0);
+const nextDue = computed(() => (d.value?.schedule ?? []).find((x: any) => x.open > 0) ?? null);
+const waText = computed(() => {
+  if (!d.value) return '';
+  const org = brand.value?.name ?? seller.value?.name ?? '';
+  const i = nextDue.value;
+  return [`السلام عليكم ${d.value.buyer?.name ?? ''}`.trim(), `نذكّركم بالفاتورة ${d.value.code} من ${org}.`,
+    i ? `المستحق ${money(i.open)} ريال${i.daysOverdue ? ` (متأخر ${i.daysOverdue} يومًا)` : ` بتاريخ ${i.dueDate}`}.` : '', `المتبقي على الفاتورة ${money(d.value.outstanding)} ريال.`, 'شاكرين تعاونكم.'].filter(Boolean).join('\n');
+});
 const printPage = () => window.print();
 const seller = computed(() => d.value?.seller ?? (lk.value ? { name: lk.value.settings.sellerName, vatNumber: lk.value.settings.vatNumber, address: lk.value.settings.address } : null));
-/** هوية الشركة (الشعار والألوان وبيانات التواصل) للفاتورة المطبوعة */
-const brand = ref<any>(null);
 /** وقت الإصدار بتوقيت الرياض بأرقام لاتينية (مثل 14:05) */
 const timeOf = (t: string) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' });
 const brandVars = computed(() => {
@@ -97,7 +135,7 @@ const docTitle = computed(() => {
 </script>
 
 <template>
-  <div v-if="d">
+  <div v-if="d" class="bl-doc-page">
     <div class="page-head">
       <div>
         <h1>{{ d.kindLabel }} {{ d.code }}</h1>
@@ -112,7 +150,7 @@ const docTitle = computed(() => {
           <button class="btn" @click="router.push(`/billing/invoices/${d.id}/edit`)">تعديل</button>
           <button class="btn btn-primary" :disabled="busy" @click="submit">إرسال للإصدار</button>
         </template>
-        <button v-if="d.can.issue" class="btn btn-primary" @click="open('issue')">إصدار</button>
+        <button v-if="d.can.issue" class="btn btn-primary" @click="open('issue')">{{ d.zatcaStatus === 'clearing' ? 'إعادة إرسال للتخليص وإصدار' : 'إصدار' }}</button>
         <button v-if="d.can.return" class="btn" @click="open('return')">إعادة للتعديل</button>
         <button v-if="d.can.collect" class="btn btn-primary" @click="open('collect')">تحصيل</button>
         <button v-if="d.can.creditNote" class="btn btn-ghost" @click="router.push(`/billing/invoices/new?kind=credit_note&ref=${d.id}`)">إشعار دائن</button>
@@ -126,6 +164,8 @@ const docTitle = computed(() => {
     <div v-if="d.categoryOverrides?.length && ['draft', 'pending'].includes(d.status)" class="alert pc-noprint" style="background: #fffbeb">
       <b>تنبيه للمصدِر: فئة ضريبية مختلفة عن فئة الصنف.</b> {{ d.categoryOverrides.join('؛ ') }}
     </div>
+    <div v-if="d.status === 'pending' && d.zatcaStatus === 'clearing'" class="alert pc-noprint" style="background: #fffbeb">أُرسل المستند لمنصة «فاتورة» للتخليص ولم يصل ردها. أعد الإصدار لإرسال الملف الموقّع نفسه، ولا يصدر قبل قبول المنصة.</div>
+    <div v-if="d.status === 'pending' && d.zatcaStatus === 'rejected'" class="alert alert-error pc-noprint">رفضت منصة «فاتورة» المستند: {{ d.zatcaResponse?.errors?.join('، ') }}. أعده للتعديل وصحّح البيانات ثم أصدره من جديد.</div>
     <div v-if="d.buyerProblems?.length" class="alert alert-error pc-noprint">بيانات المشتري ناقصة للفاتورة الضريبية: {{ d.buyerProblems.join('، ') }}</div>
 
     <div class="rw-doc-layout">
@@ -154,7 +194,9 @@ const docTitle = computed(() => {
         <div class="rw-inv-meta">
           <div><span>تاريخ الإصدار <i dir="ltr">Issue date</i></span><b>{{ fmtDate(d.issueDate) }}<small v-if="d.issuedAt" class="rw-inv-time" dir="ltr">{{ timeOf(d.issuedAt) }}</small></b></div>
           <div v-if="d.supplyDate"><span>تاريخ التوريد <i dir="ltr">Supply date</i></span><b>{{ fmtDate(d.supplyDate) }}</b></div>
+          <div v-if="d.kind === 'invoice' && d.paymentTermLabel"><span>شرط الدفع <i dir="ltr">Payment terms</i></span><b>{{ d.paymentTermLabel }}<small v-if="d.paymentTerm === 'net'" class="rw-inv-time">{{ d.paymentDays }} يومًا</small></b></div>
           <div v-if="d.dueDate && d.kind === 'invoice'"><span>تاريخ الاستحقاق <i dir="ltr">Due date</i></span><b>{{ fmtDate(d.dueDate) }}</b></div>
+          <div v-if="d.salespersonName"><span>موظف المبيعات <i dir="ltr">Sales rep</i></span><b>{{ d.salespersonName }}</b></div>
           <div v-if="d.ref"><span>الفاتورة الأصلية <i dir="ltr">Original invoice</i></span><b><RouterLink class="pm-link" :to="`/billing/invoices/${d.ref.id}`">{{ d.ref.code }}</RouterLink> · {{ fmtDate(d.ref.issueDate) }}</b></div>
           <div v-if="d.qrImage" class="rw-inv-qr"><img :src="d.qrImage" alt="رمز الاستجابة السريعة للفاتورة" /></div>
         </div>
@@ -202,6 +244,18 @@ const docTitle = computed(() => {
 
         <div class="rw-inv-bottom">
           <div class="rw-inv-side">
+            <template v-if="d.kind === 'invoice' && d.schedule?.length > 1">
+              <h3>جدول الأقساط <i dir="ltr">Installments</i></h3>
+              <table class="bl-lines">
+                <thead><tr><th>القسط</th><th>الاستحقاق</th><th>المبلغ</th><th v-if="d.icv">المتبقي</th></tr></thead>
+                <tbody>
+                  <tr v-for="x in d.schedule" :key="x.no" :class="{ 'is-late': x.open > 0 && x.daysOverdue > 0 }">
+                    <td class="pc-num">{{ x.no }}</td><td>{{ fmtDate(x.dueDate) }}</td><td class="pc-num">{{ money(x.amount) }}</td>
+                    <td v-if="d.icv" class="pc-num">{{ x.open > 0 ? money(x.open) : '✓' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
             <div v-if="d.bank && d.kind !== 'credit_note'" class="rw-inv-bank">
               <h3>بيانات السداد <i dir="ltr">Payment details</i></h3>
               <p>{{ d.bank.bankName ?? '' }}<template v-if="d.bank.bankName"> · </template>{{ d.bank.accountName }}</p>
@@ -219,6 +273,10 @@ const docTitle = computed(() => {
               <div><span>ضريبة القيمة المضافة <i dir="ltr">VAT</i></span><span class="pc-num">{{ sar(d.vat) }}</span></div>
             </template>
             <div class="grand"><span>{{ d.docType === 'nontax' ? 'الإجمالي' : 'الإجمالي شامل الضريبة' }} <i dir="ltr">Total</i></span><span class="pc-num">{{ sar(d.total) }}</span></div>
+            <template v-if="d.kind === 'invoice' && d.icv && d.outstanding !== d.total">
+              <div v-if="d.paidAmount"><span>المدفوع <i>Paid</i></span><span class="pc-num">{{ sar(d.paidAmount) }}</span></div>
+              <div class="due"><span>المتبقي <i>Balance due</i></span><span class="pc-num">{{ sar(d.outstanding) }}</span></div>
+            </template>
           </div>
         </div>
 
@@ -245,8 +303,15 @@ const docTitle = computed(() => {
               <div v-if="d.debitedAmount"><dt>الإشعارات المدينة</dt><dd>+ {{ sar(d.debitedAmount) }}</dd></div>
               <div><dt>المتبقي</dt><dd><b>{{ sar(d.outstanding) }}</b><small v-if="d.pendingCollect" class="pm-muted" style="display: block">منها {{ sar(d.pendingCollect) }} في سندات قيد الاعتماد</small></dd></div>
             </template>
+            <div v-if="d.writtenOffAmount"><dt>ديون معدومة</dt><dd>− {{ sar(d.writtenOffAmount) }}</dd></div>
+            <div v-if="isOpen && nextDue"><dt>أقرب مستحق</dt><dd>{{ sar(nextDue.open) }} · {{ fmtDate(nextDue.dueDate) }}<span v-if="nextDue.daysOverdue" class="pc-flag" style="margin-inline-start: 6px">متأخر {{ nextDue.daysOverdue }} يومًا</span></dd></div>
             <div v-if="d.analytic"><dt>مركز التكلفة</dt><dd>{{ d.analytic.code }} · {{ d.analytic.name }}</dd></div>
           </dl>
+          <div v-if="isOpen" class="pc-inline" style="margin-top: 10px; flex-wrap: wrap">
+            <button v-if="session.can(BL.collections)" class="btn" :disabled="busy || !d.buyer?.email" :title="d.buyer?.email ? '' : 'لا يوجد بريد للعميل'" @click="remind">تذكير بالبريد</button>
+            <a v-if="d.buyer?.phone" class="btn" :href="waLink(d.buyer.phone, waText)" target="_blank" rel="noopener">تذكير بواتساب</a>
+            <button v-if="session.can(BL.writeoff)" class="btn btn-ghost" @click="open('writeoff')">إعدام الدين</button>
+          </div>
           <ul v-if="d.receipts.length" class="pc-log" style="margin-top: 8px">
             <li v-for="r in d.receipts" :key="r.id"><span><RouterLink class="pm-link" :to="`/accounting/vouchers/${r.id}`">سند قبض {{ r.serial }}</RouterLink> · {{ fmtDate(r.voucherDate) }} · {{ sar(r.amount) }} <small class="pm-muted">{{ r.statusLabel }}</small></span></li>
           </ul>
@@ -259,7 +324,15 @@ const docTitle = computed(() => {
           <dl class="pc-dl" style="grid-template-columns: 1fr">
             <div><dt>التوقيع</dt><dd>موقّعة بشهادة الشركة ({{ d.signedEnvLabel }})</dd></div>
             <div><dt>بصمة المستند السابق</dt><dd class="pc-code" dir="ltr" style="font-size: .72rem; word-break: break-all">{{ d.pih }}</dd></div>
-            <div><dt>الإرسال للمنصة</dt><dd>لم يُرسل بعد (يُفعّل الإرسال في المرحلة القادمة)</dd></div>
+            <div><dt>الإرسال للمنصة</dt><dd>
+              <b :style="{ color: d.zatcaStatus === 'rejected' ? '#b91c1c' : ['cleared', 'reported'].includes(d.zatcaStatus) ? '#047857' : 'inherit' }">{{ d.zatcaStatusLabel ?? '—' }}</b>
+              <small v-if="d.zatcaSentAt" class="pm-muted" style="display: block">آخر محاولة {{ fmtDateTime(d.zatcaSentAt) }}<template v-if="d.zatcaAttempts > 1"> · {{ d.zatcaAttempts }} محاولات</template></small>
+              <small v-if="d.zatcaStatus === 'cleared'" class="pm-muted" style="display: block">الملف المنزَّل هو النسخة المختومة من المنصة</small>
+            </dd></div>
+            <div v-if="d.zatcaResponse?.errors?.length || d.zatcaResponse?.warnings?.length"><dt>رد المنصة</dt><dd>
+              <div v-for="(m, i) in d.zatcaResponse.errors" :key="`e${i}`" style="color: #b91c1c; font-size: .78rem" dir="auto">{{ m }}</div>
+              <div v-for="(m, i) in d.zatcaResponse.warnings" :key="`w${i}`" class="pm-muted" style="font-size: .78rem" dir="auto">{{ m }}</div>
+            </dd></div>
           </dl>
           <button class="btn" style="margin-top: 8px" @click="downloadXml">تنزيل ملف الفاتورة (XML)</button>
         </section>
@@ -294,6 +367,11 @@ const docTitle = computed(() => {
           <label class="field"><span>{{ pay.method === 'cash' ? 'الصندوق' : 'الحساب البنكي' }}</span><select v-model="pay.cashAccountId" class="input" required><option value="">اختر…</option><option v-for="c in cashFor" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
           <label class="field"><span>المبلغ</span><input v-model.number="pay.amount" type="number" min="0.01" step="any" class="input" required /></label>
           <label class="field"><span>ملاحظة</span><input v-model="pay.note" class="input" maxlength="500" /></label>
+        </template>
+        <template v-if="modal === 'writeoff'">
+          <p class="pm-muted" style="font-size: .85rem">للدين الذي تعذر تحصيله. يعتمد الطلب موظف آخر لديه صلاحية إعدام الديون، وعند اعتماده يُنشأ قيد: مدين مصروف الديون المعدومة، ودائن ذمة العميل، ويُخفض المتبقي على الفاتورة.</p>
+          <label class="field"><span>المبلغ (المتبقي {{ sar(d.outstanding) }})</span><input v-model.number="wo.amount" type="number" min="0.01" step="0.01" class="input" required /></label>
+          <label class="field"><span>السبب ومحاولات التحصيل</span><textarea v-model="wo.reason" class="input" rows="3" required minlength="5" maxlength="1000" /></label>
         </template>
         <label v-if="modal === 'return' || modal === 'cancel'" class="field"><span>السبب</span><textarea v-model="note" class="input" rows="3" required minlength="3" maxlength="500" /></label>
         <div class="modal-actions"><button class="btn btn-primary" :disabled="busy">تأكيد</button><button type="button" class="btn" @click="modal = ''">رجوع</button></div>

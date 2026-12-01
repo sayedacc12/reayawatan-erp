@@ -8,6 +8,9 @@ export const BILLING_PERMISSIONS = {
   issue: 'billing.invoices.issue',
   reports: 'billing.reports.read',
   settings: 'billing.settings.manage',
+  collections: 'billing.collections.manage',
+  writeoff: 'billing.writeoff.manage',
+  targets: 'billing.targets.manage',
 } as const;
 
 const P = BILLING_PERMISSIONS;
@@ -15,7 +18,7 @@ const P = BILLING_PERMISSIONS;
 export const billingManifest: ErpModuleManifest = {
   code: 'billing',
   name: 'الفوترة والمبيعات',
-  description: 'فواتير المبيعات الضريبية والمبسطة والإشعارات الدائنة والمدينة برمز QR، وسجل العملاء والأصناف والخدمات وفئات الضريبة، والقيود الآلية في النظام المالي وتحصيلها بسندات القبض، ومطابقة الذمم وضريبة المخرجات مع الدليل، والربط مع منصة «فاتورة» بشهادة الشركة وتوقيع كل فاتورة ضريبية إلكترونيًا، وحارس تاريخ نفاذ التسجيل، ومسودة الإقرار الربع سنوي',
+  description: 'فواتير المبيعات الضريبية والمبسطة والإشعارات الدائنة والمدينة برمز QR، وسجل العملاء والأصناف والخدمات وفئات الضريبة، والقيود الآلية في النظام المالي وتحصيلها بسندات القبض، ومطابقة الذمم وضريبة المخرجات مع الدليل، والربط مع منصة «فاتورة» بشهادة لكل شركة وتوقيع كل فاتورة ضريبية إلكترونيًا، وعروض الأسعار وشروط الدفع والأقساط، والتحصيل وأعمار الديون والتذكيرات وإعدام الديون، ومستهدفات المبيعات للموظفين ومقارنتها بالموازنة',
   icon: 'receipt',
   version: '1.0.0',
   alwaysEnabled: true,
@@ -29,6 +32,9 @@ export const billingManifest: ErpModuleManifest = {
     { code: P.issue, name: 'إصدار الفواتير والإشعارات (اعتمادها وإنشاء قيدها) أو إعادتها للتعديل' },
     { code: P.reports, name: 'عرض تقارير الفوترة والمبيعات وتصديرها' },
     { code: P.settings, name: 'إعدادات الفوترة والبيانات الضريبية وصلاحياتها' },
+    { code: P.collections, name: 'متابعة التحصيل: تسجيل المتابعات ووعود السداد وتذكير العملاء' },
+    { code: P.writeoff, name: 'طلب إعدام الديون المتعذرة واعتماده (لا يعتمد الطالب طلبه)' },
+    { code: P.targets, name: 'تحديد مستهدفات المبيعات والتحصيل للموظفين' },
   ],
   settingsPermission: P.settings,
   menu: [
@@ -36,6 +42,9 @@ export const billingManifest: ErpModuleManifest = {
     { label: 'فواتير المبيعات', path: '/billing/invoices', permission: P.read, anyOf: [P.invoices, P.issue], group: 'المبيعات' },
     { label: 'العملاء', path: '/billing/customers', permission: P.read, anyOf: [P.customers], group: 'المبيعات' },
     { label: 'الأصناف والخدمات', path: '/billing/items', permission: P.read, anyOf: [P.items], group: 'المبيعات' },
+    { label: 'عروض الأسعار', path: '/billing/quotations', permission: P.read, anyOf: [P.invoices], group: 'المبيعات' },
+    { label: 'التحصيل وأعمار الديون', path: '/billing/collections', permission: P.read, anyOf: [P.collections, P.writeoff, P.reports], group: 'التحصيل' },
+    { label: 'المستهدفات والموازنة', path: '/billing/targets', permission: P.read, anyOf: [P.targets, P.reports] },
     { label: 'المطابقة مع الدليل', path: '/billing/reconciliation', permission: P.read, anyOf: [P.reports] },
     { label: 'التقارير', path: '/billing/reports', permission: P.reports },
     { label: 'الربط مع «فاتورة»', path: '/billing/zatca', permission: P.settings },

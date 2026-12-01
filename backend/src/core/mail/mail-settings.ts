@@ -11,6 +11,7 @@ export const MAIL_EVENTS = {
   backups: 'تنبيه الإدارة عند فشل النسخ الاحتياطي أو تأخره',
   suppliers: 'إشعارات بوابة الموردين (الحسابات والاعتماد والمستندات)',
   security: 'تنبيهات المراقب الأمني «سيد» وتقريره اليومي',
+  billingReminders: 'تذكير العملاء بفواتيرهم المستحقة (الفوترة)',
   meetings: 'دعوات الاجتماعات وتذكيراتها وطلبات توقيع المحاضر',
 } as const;
 export type MailEvent = keyof typeof MAIL_EVENTS;

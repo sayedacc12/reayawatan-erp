@@ -9,7 +9,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/main';
 import { bits, children, ctx, int, name, oid, read, seq, utcTime, utf8 } from '../src/modules/billing/einvoice/asn1';
-import { CheckResponse, CsidResponse, ZatcaApi, ZatcaApiError } from '../src/modules/billing/einvoice/zatca-api';
+import { CheckResponse, CsidResponse, SubmitResult, ZatcaApi, ZatcaApiError } from '../src/modules/billing/einvoice/zatca-api';
 import { FIRST_PIH, hashOfSigned } from '../src/modules/billing/einvoice/ubl';
 import { exportOrganization } from '../src/core/lifecycle/org-data';
 
@@ -34,6 +34,9 @@ function tlvFields(b64: string) {
 class FakeZatca {
   readonly ca = generateKeyPairSync('ec', { namedCurve: 'secp256k1' }).privateKey;
   readonly calls: string[] = [];
+  /** سلوك التخليص والإبلاغ: قبول، أو رفض (400)، أو تعذر الاتصال (0)، أو تحذير مع القبول */
+  submitMode: 'ok' | 'reject' | 'down' | 'warn' = 'ok';
+  readonly reported = new Set<string>();
   private serial = 1000;
   private issued = new Map<string, string>();
 
@@ -84,6 +87,26 @@ class FakeZatca {
     return { requestID: '30368', binarySecurityToken: prod, secret: prodSecret };
   }
 
+  async submit(env: string, mode: 'clearance' | 'reporting', token: string, secret: string, doc: { invoiceHash: string; uuid: string; invoice: string }): Promise<SubmitResult> {
+    this.calls.push(`${mode}:${env}`);
+    if (this.submitMode === 'down') return { status: 0, body: null };
+    if (this.issued.get(token) !== secret) return { status: 401, body: null };
+    const xml = Buffer.from(doc.invoice, 'base64').toString('utf8');
+    const standard = xml.includes('name="0100000"');
+    if ((mode === 'clearance') !== standard) return { status: 400, body: { validationResults: { status: 'ERROR', errorMessages: [{ code: 'invoiceTypeCode', message: 'wrong endpoint' }] } } };
+    const errors: { code: string; message: string }[] = [];
+    if (hashOfSigned(xml) !== doc.invoiceHash) errors.push({ code: 'invoiceHash', message: 'hash mismatch' });
+    if (this.submitMode === 'reject') errors.push({ code: 'BR-KSA-08', message: 'seller address invalid' });
+    if (errors.length) return { status: 400, body: { validationResults: { status: 'ERROR', errorMessages: errors }, ...(standard ? { clearanceStatus: 'NOT_CLEARED' } : { reportingStatus: 'NOT_REPORTED' }) } };
+    if (!standard && this.reported.has(doc.uuid)) return { status: 409, body: null };
+    this.reported.add(doc.uuid);
+    const warnings = this.submitMode === 'warn' ? [{ code: 'BR-KSA-98', message: 'reported late' }] : [];
+    const validationResults = { status: warnings.length ? 'WARNING' : 'PASS', warningMessages: warnings, errorMessages: [] };
+    return standard
+      ? { status: 200, body: { validationResults, clearanceStatus: 'CLEARED', clearedInvoice: Buffer.from(xml.replace('<ext:UBLExtensions>', '<ext:UBLExtensions><!--cleared-->')).toString('base64') } }
+      : { status: warnings.length ? 202 : 200, body: { validationResults, reportingStatus: 'REPORTED' } };
+  }
+
   /** شهادة الإنتاج على المفتاح العام نفسه: نبني طلبًا مختصرًا من الشهادة (الموضوع والمفتاح) */
   private csrFromCert(x: X509Certificate) {
     const tbs = children(read(x.raw))[0];
@@ -92,8 +115,8 @@ class FakeZatca {
   }
 }
 
-/** الفوترة المرحلة الثانية: الربط مع «فاتورة» وتوقيع المستندات وسلسلة البصمات */
-describe('Billing stage 2: ZATCA onboarding, signed XML and the hash chain', () => {
+/** الفوترة المرحلتان الثانية والثالثة: الربط مع «فاتورة» وتوقيع المستندات وسلسلة البصمات، ثم التخليص والإبلاغ */
+describe('Billing stages 2-3: ZATCA onboarding, signed XML, the hash chain, clearance and reporting', () => {
   let app: NestExpressApplication;
   let http: ReturnType<typeof request>;
   let db: DataSource;
@@ -271,5 +294,113 @@ describe('Billing stage 2: ZATCA onboarding, signed XML and the hash chain', () 
     expect(Object.keys(z).filter((k) => /_enc$/.test(k))).toEqual([]);
     expect(z.last_hash).toBe(next.invoiceHash);
     expect((out.bl_documents as Record<string, unknown>[]).some((d) => d.invoice_hash === next.invoiceHash)).toBe(true);
+  });
+
+  it('turns sending on only for settings managers after the production certificate, and queues earlier signed documents', async () => {
+    await http.put(`${B}/zatca/sending`).set(as(tok.clerk)).send({ on: true, reason: 'بدء الإرسال' }).expect(403);
+    await http.put(`${B}/zatca/sending`).set(as(tok.other)).send({ on: true, reason: 'بدء الإرسال' }).expect(409);
+    await http.put(`${B}/zatca/sending`).set(as(tok.admin)).send({ on: true }).expect(400);
+    await http.put(`${B}/zatca/sending`).set(as(tok.admin)).send({ on: 'yes', reason: 'بدء الإرسال' }).expect(400);
+    const [{ n: notSent }] = await db.query(`SELECT COUNT(*)::int AS n FROM bl_documents d JOIN organizations o ON o.id = d.organization_id WHERE o.slug = 'sales' AND zatca_status = 'not_sent'`);
+    expect(notSent).toBeGreaterThan(0);
+    const st = (await http.put(`${B}/zatca/sending`).set(as(tok.admin)).send({ on: true, reason: 'بدء الإرسال' }).expect(200)).body;
+    expect(st).toMatchObject({ sending: true, canSend: false });
+    expect(st.log[0].action).toBe('تفعيل إرسال المستندات لمنصة «فاتورة»');
+    expect((await http.get(`${B}/dashboard`).set(as(tok.admin)).expect(200)).body.mode).toBe('integrated');
+    const mon = (await http.get(`${B}/zatca/monitor`).set(as(tok.issuer)).expect(200)).body;
+    expect(mon.counts).toMatchObject({ not_sent: 0, pending: notSent });
+    await http.get(`${B}/zatca/monitor`).set(as(tok.clerk)).expect(403);
+    // الجمعية الأخرى لا ترى طابور هذه الجمعية ولا ترسله
+    const otherMon = (await http.get(`${B}/zatca/monitor`).set(as(tok.other)).expect(200)).body;
+    expect(otherMon.counts.pending).toBe(0);
+    expect((await http.post(`${B}/zatca/send-pending`).set(as(tok.other)).expect(200)).body.result).toEqual({});
+    await http.post(`${B}/zatca/send-pending`).set(as(tok.clerk)).expect(403);
+
+    // الطابور: المعلق يُرسل بترتيب العداد، والضريبية الموقّعة قبل التفعيل تُخلّص
+    const sent = (await http.post(`${B}/zatca/send-pending`).set(as(tok.issuer)).expect(200)).body;
+    expect(sent.monitor.counts.pending).toBe(0);
+    expect((sent.result.cleared ?? 0) + (sent.result.reported ?? 0)).toBe(notSent);
+    // لا تُعدّل الإعدادات الضريبية ولا يُلغى الربط والإرسال مفعّل
+    await http.post(`${B}/zatca/reset`).set(as(tok.admin)).send({ reason: 'تجديد الشهادة' }).expect(409);
+  });
+
+  it('clears a tax invoice before it is issued and keeps the stamped copy', async () => {
+    const before = fake.calls.length;
+    const inv = await issueNew({ kind: 'invoice', customerId: ids.business, lines: [{ itemId: ids.item, qty: 2, unitPrice: 100 }] });
+    expect(fake.calls.slice(before)).toEqual(['clearance:sandbox']);
+    expect(inv).toMatchObject({ status: 'issued', zatcaStatus: 'cleared', cleared: true, zatcaAttempts: 1 });
+    expect(inv.clearedXml).toBeUndefined();
+    expect(inv.log.at(-1).note).toContain('خلّصته منصة «فاتورة»');
+    expect(inv.entry).toBeTruthy();
+    const xml = (await http.get(`${B}/documents/${inv.id}/xml`).set(as(tok.clerk)).expect(200)).text;
+    expect(xml).toContain('<!--cleared-->');
+    expect(hashOfSigned(xml)).toBe(inv.invoiceHash);
+    await http.get(`${B}/documents/${inv.id}/xml`).set(as(tok.other)).expect(404);
+  });
+
+  it('does not issue a tax invoice the platform rejects or cannot reach, and resends the same signed file', async () => {
+    const lastHash = async () => (await db.query(`SELECT last_hash AS h FROM bl_zatca z JOIN organizations o ON o.id = z.organization_id WHERE o.slug = 'sales'`))[0].h as string;
+    const draft = (await http.post(`${B}/documents`).set(as(tok.clerk)).send({ kind: 'invoice', customerId: ids.business, lines: [{ itemId: ids.item, qty: 1, unitPrice: 100 }] }).expect(200)).body;
+    await http.post(`${B}/documents/${draft.id}/submit`).set(as(tok.clerk)).expect(200);
+
+    // رفض نهائي: لا يصدر ولا قيد، ويبقى عداده، وتستمر السلسلة من بصمته
+    fake.submitMode = 'reject';
+    const bad = await http.post(`${B}/documents/${draft.id}/issue`).set(as(tok.issuer)).send({}).expect(400);
+    expect(bad.body.message).toContain('BR-KSA-08');
+    const rejected = (await http.get(`${B}/documents/${draft.id}`).set(as(tok.issuer)).expect(200)).body;
+    expect(rejected).toMatchObject({ status: 'pending', zatcaStatus: 'rejected', entry: null });
+    expect(rejected.icv).toBeGreaterThan(0);
+    expect(await lastHash()).toBe(rejected.invoiceHash);
+
+    // تعذر الاتصال: يُعاد توقيعه بعد الرفض ويبقى محجوزًا للتخليص، ولا يُعاد للتعديل ولا يُلغى
+    fake.submitMode = 'down';
+    const down = await http.post(`${B}/documents/${draft.id}/issue`).set(as(tok.issuer)).send({}).expect(400);
+    expect(down.body.message).toContain('تعذر تخليص');
+    const held = (await http.get(`${B}/documents/${draft.id}`).set(as(tok.issuer)).expect(200)).body;
+    expect(held).toMatchObject({ status: 'pending', zatcaStatus: 'clearing', icv: rejected.icv, pih: rejected.invoiceHash, entry: null });
+    expect(held.uuid).not.toBe(rejected.uuid);
+    await http.post(`${B}/documents/${draft.id}/return`).set(as(tok.issuer)).send({ reason: 'تعديل البيانات' }).expect(409);
+    await http.post(`${B}/documents/${draft.id}/cancel`).set(as(tok.clerk)).send({ reason: 'إلغاء المستند' }).expect(409);
+    expect((await http.get(`${B}/zatca/monitor`).set(as(tok.issuer)).expect(200)).body.problems.some((p: { id: string; zatcaStatus: string }) => p.id === draft.id && p.zatcaStatus === 'clearing')).toBe(true);
+
+    // إعادة الإصدار ترسل الملف الموقّع نفسه (المعرّف والبصمة نفسهما) ثم يصدر بقيده
+    fake.submitMode = 'ok';
+    const ok = (await http.post(`${B}/documents/${draft.id}/issue`).set(as(tok.issuer)).send({}).expect(200)).body;
+    expect(ok).toMatchObject({ status: 'issued', zatcaStatus: 'cleared', uuid: held.uuid, invoiceHash: held.invoiceHash, icv: rejected.icv });
+    expect(ok.entry).toBeTruthy();
+    expect(ok.log.map((x: { action: string }) => x.action)).toEqual(expect.arrayContaining(['رفضته منصة «فاتورة»', 'تعذر إرساله لمنصة «فاتورة»', 'خُلّص من منصة «فاتورة»']));
+  });
+
+  it('issues a simplified invoice at once, reports it from the queue and retries when the platform is down', async () => {
+    fake.submitMode = 'down';
+    const simple = await issueNew({ kind: 'invoice', buyerName: 'زائر', lines: [{ description: 'رسوم فعالية', qty: 1, unitPrice: 50 }] });
+    expect(simple).toMatchObject({ status: 'issued', docType: 'simplified', zatcaStatus: 'pending' });
+    const first = (await http.post(`${B}/zatca/send-pending`).set(as(tok.issuer)).expect(200)).body;
+    expect(first.result).toEqual({ retry: 1 });
+    expect(first.monitor.problems[0]).toMatchObject({ id: simple.id, zatcaStatus: 'pending', attempts: 1, overdue: false });
+    const [{ next }] = await db.query(`SELECT zatca_next_at > now() AS next FROM bl_documents WHERE id = $1`, [simple.id]);
+    expect(next).toBe(true);
+    // المحاولة التالية لم يحن موعدها: المرور الدوري لا يرسله
+    await db.query(`UPDATE bl_documents SET zatca_next_at = now() + interval '1 hour' WHERE id = $1`, [simple.id]);
+    fake.submitMode = 'warn';
+    const again = (await http.post(`${B}/zatca/send-pending`).set(as(tok.issuer)).expect(200)).body;
+    expect(again.result).toEqual({ reported: 1 });
+    expect(again.monitor.warned).toBe(1);
+    const d = (await http.get(`${B}/documents/${simple.id}`).set(as(tok.issuer)).expect(200)).body;
+    expect(d).toMatchObject({ zatcaStatus: 'reported', zatcaAttempts: 2 });
+    expect(d.zatcaResponse.warnings[0]).toContain('BR-KSA-98');
+    fake.submitMode = 'ok';
+  });
+
+  it('turns sending off with a reason and then allows starting over', async () => {
+    await http.put(`${B}/zatca/sending`).set(as(tok.admin)).send({ on: false, reason: 'تجديد الشهادة' }).expect(200);
+    await http.put(`${B}/zatca/sending`).set(as(tok.admin)).send({ on: false, reason: 'تجديد الشهادة' }).expect(409);
+    expect((await http.get(`${B}/dashboard`).set(as(tok.admin)).expect(200)).body.mode).toBe('registered');
+    // الرقم الضريبي مربوط بالشهادة فلا يتغير قبل إلغاء الربط
+    await http.put(`${B}/settings`).set(as(tok.admin)).send({
+      mode: 'registered', sellerName: 'جمعية المبيعات', vatNumber: '310999999900003', idType: 'CRN', idNumber: '1010123456', address: ADDRESS, vatRate: 15,
+      receivablesAccountId: acc.ar, vatOutputAccountId: acc.vat, revenueAccountId: acc.revenue, paymentDays: 30,
+    }).expect(400);
+    await http.post(`${B}/zatca/reset`).set(as(tok.admin)).send({ reason: 'تجديد الشهادة' }).expect(200);
   });
 });
