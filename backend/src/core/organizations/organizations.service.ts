@@ -6,6 +6,7 @@ import { Organization, OrganizationModule, User } from '../entities';
 import { MailService } from '../mail/mail.service';
 import { publicOrigin, templates } from '../mail/mail-templates';
 import { PasswordResetService } from '../auth/password-reset.service';
+import { ClientInfo, TwoFactorService } from '../auth/two-factor.service';
 import { ModuleCatalogService } from '../modules/module-catalog.service';
 import { SubscriptionDto } from '../subscriptions/subscriptions.dto';
 import { effectiveState, todayRiyadh } from './org-access';
@@ -20,6 +21,7 @@ export class OrganizationsService {
     private readonly catalog: ModuleCatalogService,
     private readonly resets: PasswordResetService,
     private readonly mail: MailService,
+    private readonly twoFactor: TwoFactorService,
   ) {}
 
   /** الوحدات الاختيارية المتاحة للتفعيل (مثل الموقع ومنصة التبرعات مستقبلًا) */
@@ -130,7 +132,15 @@ export class OrganizationsService {
       select: { id: true, fullName: true, email: true, username: true, isActive: true, lastLoginAt: true },
       order: { createdAt: 'ASC' },
     });
-    return rows.map((u) => ({ id: u.id, fullName: u.fullName, email: u.email, username: u.username, isActive: u.isActive, lastLoginAt: u.lastLoginAt }));
+    const tf = await this.twoFactor.enabledMap(rows.map((u) => u.id));
+    return rows.map((u) => ({ id: u.id, fullName: u.fullName, email: u.email, username: u.username, isActive: u.isActive, lastLoginAt: u.lastLoginAt, twoFactor: tf.get(u.id) ?? null }));
+  }
+
+  /** مدير جمعية فقد جواله: إلغاء التحقق بخطوتين وأجهزته الموثوقة من إدارة المنصة */
+  async resetAdminTwoFactor(organizationId: string, userId: string, by: { id: string; name: string }, client: ClientInfo) {
+    const user = await this.db.getRepository(User).findOne({ where: { id: userId, organizationId, isSuperadmin: true } });
+    if (!user) throw new NotFoundException('حساب مدير النظام غير موجود في هذه الجمعية');
+    return this.twoFactor.adminReset(user.id, by, client);
   }
 
   /**

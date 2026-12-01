@@ -9,7 +9,7 @@ import '../modules/platform/platform.css';
 import { ROLE, fmtDT } from './support';
 
 /** فريق الدعم: إضافة الأعضاء وتحديد أدوارهم، مع حمل العمل الحالي */
-interface Member { id: string; fullName: string; email: string; role: string; isActive: boolean; lastLoginAt: string | null; openTickets: number; openTasks: number; overdueTasks: number }
+interface Member { id: string; fullName: string; email: string; role: string; isActive: boolean; lastLoginAt: string | null; twoFactor?: 'totp' | 'sms' | null; openTickets: number; openTasks: number; overdueTasks: number }
 const toast = useToast();
 const session = useSession();
 const rows = ref<Member[]>([]);
@@ -70,6 +70,17 @@ async function confirmIssue(sendEmail: boolean) {
     issuing.value = false;
   }
 }
+// عضو فقد جواله: إلغاء التحقق بخطوتين وأجهزته الموثوقة
+async function resetTwoFactor(m: Member) {
+  if (!confirm(`إلغاء التحقق بخطوتين لـ ${m.fullName}؟ سيدخل بكلمة المرور وحدها حتى يفعّله من جديد.`)) return;
+  try {
+    await api(`/support-desk/team/${m.id}/two-factor/reset`, { method: 'POST' });
+    toast.success('أُلغي التحقق بخطوتين لهذا العضو');
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  }
+}
 const loginLink = `${location.origin}/login`;
 </script>
 
@@ -103,10 +114,14 @@ const loginLink = `${location.origin}/login`;
             <td>{{ m.openTickets }}</td>
             <td>{{ m.openTasks }}<span v-if="m.overdueTasks" class="tone tone-bad late">{{ m.overdueTasks }} متأخرة</span></td>
             <td>{{ fmtDT(m.lastLoginAt) }}</td>
-            <td><span :class="['tone', m.isActive ? 'tone-ok' : 'tone-muted']">{{ m.isActive ? 'نشط' : 'موقوف' }}</span></td>
+            <td>
+              <span :class="['tone', m.isActive ? 'tone-ok' : 'tone-muted']">{{ m.isActive ? 'نشط' : 'موقوف' }}</span>
+              <span v-if="m.twoFactor" class="tone tone-info" title="فعّل التحقق بخطوتين">🔐</span>
+            </td>
             <td class="acts">
               <template v-if="m.role !== 'owner' && m.id !== session.user?.id">
                 <button v-if="m.isActive" class="btn btn-sm" title="كلمة مرور مؤقتة يغيّرها عند أول دخول" @click="asking = m">كلمة مؤقتة</button>
+                <button v-if="m.twoFactor" class="btn btn-sm btn-danger" title="فقد جواله" @click="resetTwoFactor(m)">إلغاء التحقق بخطوتين</button>
                 <button :class="['btn btn-sm', m.isActive ? 'btn-danger' : '']" @click="update(m, { isActive: !m.isActive }, m.isActive ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب')">{{ m.isActive ? 'إيقاف' : 'تفعيل' }}</button>
               </template>
             </td>

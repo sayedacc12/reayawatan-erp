@@ -3,7 +3,33 @@ import { api, token } from '../api';
 import { resetPhotos } from '../modules/hr/photos';
 
 const ORG_KEY = 'erp.org';
-/** صفحة الدخول المناسبة: صفحة آخر جمعية دخل منها المستخدم، أو صفحة إدارة المنصة */
+/** رموز الأجهزة الموثوقة في هذا المتصفح (حتى 5 حسابات): لا يُطلب فيها رمز التحقق بخطوتين 30 يومًا */
+const DEVICE_KEY = 'erp.trustedDevices';
+
+function deviceTokens(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(DEVICE_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberDevice(t: string) {
+  try {
+    localStorage.setItem(DEVICE_KEY, JSON.stringify([t, ...deviceTokens().filter((x) => x !== t)].slice(0, 5)));
+  } catch {
+    /* المتصفح يمنع التخزين: يُطلب الرمز في كل دخول */
+  }
+}
+
+/** الدخول بكلمة مرور صحيحة لحساب فعّل التحقق بخطوتين: يبقى الرمز */
+export interface TwoFactorChallenge {
+  token: string;
+  method: 'totp' | 'sms';
+  phoneHint: string | null;
+  smsProblem: string | null;
+}
 /** نظام شركة واحدة: شاشة دخول واحدة لبوابة الموظفين */
 export function loginPath() {
   return '/login';
@@ -56,12 +82,31 @@ export const useSession = defineStore('session', {
       const best = [...allowed, ...hidden].filter(match).sort((a, b) => b.length - a.length)[0];
       return !!best && hidden.includes(best);
     },
-    /** login: البريد الإلكتروني أو اسم المستخدم. organization: slug صفحة دخول الشركة */
-    async login(login: string, password: string, organization?: string) {
-      const res = await api<SessionPayload & { accessToken: string }>('/auth/login', {
+    /**
+     * login: البريد الإلكتروني أو اسم المستخدم. organization: slug صفحة دخول الشركة.
+     * يعيد null عند اكتمال الدخول، أو تحدّي التحقق بخطوتين إن كان الحساب يطلب رمزًا.
+     */
+    async login(login: string, password: string, organization?: string): Promise<TwoFactorChallenge | null> {
+      const tokens = deviceTokens();
+      const res = await api<(SessionPayload & { accessToken: string }) | { twoFactor: TwoFactorChallenge }>('/auth/login', {
         method: 'POST',
-        json: { login, password, organization },
+        json: { login, password, organization, ...(tokens.length ? { deviceTokens: tokens } : {}) },
       });
+      if ('twoFactor' in res) return res.twoFactor;
+      this.start(res);
+      return null;
+    },
+    /** الخطوة الثانية: الرمز، ومع «تذكّر هذا الجهاز» يُحفظ رمز الجهاز. يعيد true إن استُعمل رمز استعادة */
+    async loginTwoFactor(challenge: string, code: string, remember: boolean) {
+      const res = await api<SessionPayload & { accessToken: string; deviceToken: string | null; usedRecovery: boolean }>('/auth/login/two-factor', {
+        method: 'POST',
+        json: { token: challenge, code, remember },
+      });
+      if (res.deviceToken) rememberDevice(res.deviceToken);
+      this.start(res);
+      return res.usedRecovery;
+    },
+    start(res: SessionPayload & { accessToken: string }) {
       token.set(res.accessToken);
       if (res.user.organizationSlug) localStorage.setItem(ORG_KEY, res.user.organizationSlug);
       else localStorage.removeItem(ORG_KEY);

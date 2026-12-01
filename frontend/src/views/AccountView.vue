@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
 import { strongPasswordProblem } from '../validation';
+import TwoFactorPanel from '../components/TwoFactorPanel.vue';
 
 const session = useSession();
 const toast = useToast();
@@ -54,9 +55,9 @@ async function submit() {
 </script>
 
 <template>
-  <div style="max-width: 460px">
+  <div style="max-width: 760px">
     <div class="page-head"><h1>حسابي</h1></div>
-    <div class="card" style="padding: 20px">
+    <div class="card" style="padding: 20px; max-width: 460px">
       <p>
         <strong>{{ session.user?.fullName }}</strong><br />
         <span v-if="session.user?.username" class="muted">اسم الدخول: <code dir="ltr">{{ session.user.username }}</code><br /></span>
@@ -89,5 +90,6 @@ async function submit() {
         </div>
       </form>
     </div>
+    <TwoFactorPanel />
   </div>
 </template>

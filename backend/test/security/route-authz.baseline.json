@@ -155,6 +155,8 @@
     "PATCH /supplier-portal/users/:id",
     "POST /auth/forgot",
     "POST /auth/login",
+    "POST /auth/login/two-factor",
+    "POST /auth/login/two-factor/resend",
     "POST /hr/iclock/cdata",
     "POST /hr/iclock/devicecmd",
     "POST /public/contracts/:token/request-changes",

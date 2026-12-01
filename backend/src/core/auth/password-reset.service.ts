@@ -99,6 +99,8 @@ export class PasswordResetService {
     await em.getRepository(User).update(user.id, {
       passwordHash: await bcrypt.hash(password, 12), mustChangePassword: true, tempPasswordExpiresAt: expiresAt, sessionsValidAfter: now,
     });
+    // الأجهزة الموثوقة (التحقق بخطوتين) تُلغى مع الكلمة المؤقتة، فيُطلب الرمز في الدخول القادم
+    await em.query(`UPDATE user_trusted_devices SET revoked_at = now(), revoked_by_name = 'كلمة مرور مؤقتة' WHERE user_id = $1 AND revoked_at IS NULL`, [user.id]);
     const audience: ResetAudience = user.isPlatformAdmin ? 'platform' : 'staff';
     await this.markIssued(em, { userId: user.id }, { audience, organizationId: user.organizationId, name: user.fullName }, issuedBy, expiresAt);
     return { password, login: user.username ?? user.email, fullName: user.fullName, expiresAt };

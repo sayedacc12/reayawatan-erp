@@ -7,6 +7,7 @@ import { OrgUser } from '../auth/decorators';
 import { User } from '../entities';
 import { PermissionResolver } from '../auth/permission-resolver.service';
 import { PasswordResetService } from '../auth/password-reset.service';
+import { ClientInfo, TwoFactorService } from '../auth/two-factor.service';
 import { RolesService } from '../roles/roles.service';
 import { propagatePerson } from './person-sync';
 import { CreateUserDto, UpdateUserDto } from './users.dto';
@@ -21,6 +22,7 @@ export class UsersService {
     private readonly roles: RolesService,
     private readonly resolver: PermissionResolver,
     private readonly resets: PasswordResetService,
+    private readonly twoFactor: TwoFactorService,
   ) {}
 
   async list(actor: OrgUser) {
@@ -29,7 +31,35 @@ export class UsersService {
       relations: { roles: true },
       order: { fullName: 'ASC' },
     });
-    return users.map((u) => this.present(u));
+    const tf = await this.twoFactor.enabledMap(users.map((u) => u.id));
+    return users.map((u) => ({ ...this.present(u), twoFactor: tf.get(u.id) ?? null }));
+  }
+
+  // ---------------- التحقق بخطوتين والأجهزة (مدير الجمعية) ----------------
+
+  /** حالة التحقق بخطوتين لموظف وأجهزته الموثوقة وسجل دخوله */
+  async twoFactorView(actor: OrgUser, id: string) {
+    const user = await this.find(actor, id);
+    if (user.isSuperadmin && !actor.isSuperadmin && user.id !== actor.id) throw new ForbiddenException('فقط مدير النظام يطّلع على دخول مدير نظام');
+    return this.twoFactor.adminView(user.id);
+  }
+
+  /** موظف فقد جواله: يُلغى التحقق بخطوتين وكل أجهزته الموثوقة، ويدخل بكلمة المرور وحدها حتى يفعّله من جديد */
+  async twoFactorReset(actor: OrgUser, id: string, client: ClientInfo) {
+    const user = await this.twoFactorTarget(actor, id);
+    return this.twoFactor.adminReset(user.id, { id: actor.id, name: actor.fullName }, client);
+  }
+
+  async revokeDevice(actor: OrgUser, id: string, deviceId: string, client: ClientInfo) {
+    const user = await this.twoFactorTarget(actor, id);
+    return this.twoFactor.adminRevokeDevice(user.id, deviceId, { id: actor.id, name: actor.fullName }, client);
+  }
+
+  private async twoFactorTarget(actor: OrgUser, id: string) {
+    const user = await this.find(actor, id);
+    if (user.id === actor.id) throw new BadRequestException('أدر التحقق بخطوتين لحسابك من صفحة «حسابي»');
+    if (user.isSuperadmin && !actor.isSuperadmin) throw new ForbiddenException('فقط مدير النظام يدير التحقق بخطوتين لمدير نظام');
+    return user;
   }
 
   async create(actor: OrgUser, dto: CreateUserDto) {
@@ -89,7 +119,10 @@ export class UsersService {
       if (email !== user.email) await this.ensureUniqueEmail(email);
       user.email = email;
     }
-    if (dto.password !== undefined) user.passwordHash = await bcrypt.hash(dto.password, 12);
+    if (dto.password !== undefined) {
+      user.passwordHash = await bcrypt.hash(dto.password, 12);
+      await this.twoFactor.revokeDevicesAfterPasswordChange(user.id);
+    }
     if (dto.isActive !== undefined) user.isActive = dto.isActive;
     if (dto.isSuperadmin !== undefined) user.isSuperadmin = dto.isSuperadmin;
     if (dto.roleIds !== undefined) {

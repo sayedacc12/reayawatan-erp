@@ -8,6 +8,8 @@ import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
 import { PasswordReset } from './auth/password-reset.entity';
 import { PasswordResetService } from './auth/password-reset.service';
+import { TWO_FACTOR_ENTITIES } from './auth/two-factor.entity';
+import { TwoFactorService } from './auth/two-factor.service';
 import { CoreTasks } from './auth/core.tasks';
 import { PermissionResolver } from './auth/permission-resolver.service';
 import { BootstrapService } from './bootstrap.service';
@@ -62,7 +64,7 @@ import { MessageRulesService } from './messaging/message-rules.service';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([...CORE_ENTITIES, ...SUBSCRIPTION_ENTITIES, ...SUPPORT_ENTITIES, SiteInquiry, UserOnboarding, OrganizationClosure, PasswordReset, MailMessage, ...MESSAGING_ENTITIES]),
+    TypeOrmModule.forFeature([...CORE_ENTITIES, ...SUBSCRIPTION_ENTITIES, ...SUPPORT_ENTITIES, SiteInquiry, UserOnboarding, OrganizationClosure, PasswordReset, MailMessage, ...MESSAGING_ENTITIES, ...TWO_FACTOR_ENTITIES]),
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -78,10 +80,10 @@ import { MessageRulesService } from './messaging/message-rules.service';
     ...(isSingleCompany() ? [] : [PublicSiteController]), PlatformSiteController, OnboardingController, OrgLifecycleController, PlatformLifecycleController, MailController, MessagingController,
   ],
   providers: [
-    AuthService, PasswordResetService, CoreTasks, PermissionResolver, ModuleCatalogService, RolesService, UsersService, AssignmentsService, OrganizationsService, BootstrapService,
+    AuthService, PasswordResetService, TwoFactorService, CoreTasks, PermissionResolver, ModuleCatalogService, RolesService, UsersService, AssignmentsService, OrganizationsService, BootstrapService,
     FileStore, ContractsService, ApplicationsService, SubscriptionReportsService, SupportService, SupportDeskService, LookupsService, SubscriptionsReports, SupportReports, IdentityService, SiteService, OnboardingService, LifecycleService, MailService, MessagingService, MessageRulesService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [PasswordResetService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService, MessagingService, MessageRulesService],
+  exports: [PasswordResetService, TwoFactorService, AssignmentsService, ModuleCatalogService, PermissionResolver, FileStore, ContractsService, ApplicationsService, LookupsService, SupportService, SupportDeskService, IdentityService, MailService, MessagingService, MessageRulesService],
 })
 export class CoreModule {}

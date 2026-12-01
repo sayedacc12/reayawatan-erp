@@ -4,6 +4,7 @@ import { randomBytes } from 'crypto';
 import { Between, DataSource, In, IsNull, Not } from 'typeorm';
 import { AuthUser } from '../auth/decorators';
 import { PasswordResetService } from '../auth/password-reset.service';
+import { ClientInfo, TwoFactorService } from '../auth/two-factor.service';
 import { User } from '../entities';
 import { nextNumber } from '../subscriptions/contracts.service';
 import { OPEN_STATUSES, Priority } from './sla';
@@ -37,7 +38,10 @@ const avgHours = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => 
  */
 @Injectable()
 export class SupportDeskService {
-  constructor(private readonly db: DataSource, private readonly tickets: SupportService, private readonly resets: PasswordResetService) {}
+  constructor(
+    private readonly db: DataSource, private readonly tickets: SupportService, private readonly resets: PasswordResetService,
+    private readonly twoFactor: TwoFactorService,
+  ) {}
 
   private isManager(actor: AuthUser) {
     return actor.permissions.includes(SUPPORT_PERMISSIONS.manage);
@@ -172,8 +176,10 @@ export class SupportDeskService {
       this.db.getRepository(SupportTask).find({ where: { status: In(OPEN_TASK) }, select: { id: true, assigneeId: true, dueAt: true } }),
     ]);
     const now = Date.now();
+    const tf = await this.twoFactor.enabledMap(users.map((u) => u.id));
     return users.map((u) => ({
       id: u.id, fullName: u.fullName, email: u.email, role: u.platformRole ?? 'owner', isActive: u.isActive, lastLoginAt: u.lastLoginAt,
+      twoFactor: tf.get(u.id) ?? null,
       openTickets: tickets.filter((t) => t.assigneeId === u.id).length,
       openTasks: tasks.filter((t) => t.assigneeId === u.id).length,
       overdueTasks: tasks.filter((t) => t.assigneeId === u.id && new Date(t.dueAt).getTime() < now).length,
@@ -210,6 +216,12 @@ export class SupportDeskService {
   async memberEmailTemp(actor: AuthUser, id: string, password: string) {
     const u = await this.memberTarget(actor, id);
     return this.resets.emailExisting(u.id, password, `${actor.fullName} (إدارة المنصة)`);
+  }
+
+  /** عضو في فريق المنصة فقد جواله: إلغاء التحقق بخطوتين وأجهزته الموثوقة (مالك المنصة يستعيده من الخادم) */
+  async memberTwoFactorReset(actor: AuthUser, id: string, client: ClientInfo) {
+    const u = await this.memberTarget(actor, id);
+    return this.twoFactor.adminReset(u.id, { id: actor.id, name: `${actor.fullName} (إدارة المنصة)` }, client);
   }
 
   private async memberTarget(actor: AuthUser, id: string) {

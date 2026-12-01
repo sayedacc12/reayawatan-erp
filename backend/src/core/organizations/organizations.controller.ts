@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser, RequirePermissions } from '../auth/decorators';
@@ -38,6 +38,15 @@ export class OrganizationsController {
   @Get('organizations/:id/admins')
   admins(@Param('id', ParseUUIDPipe) id: string) {
     return this.orgs.admins(id);
+  }
+
+  @Post('organizations/:id/admins/:userId/two-factor/reset')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(200)
+  resetAdminTwoFactor(
+    @CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) userId: string, @Req() req: Request,
+  ) {
+    return this.orgs.resetAdminTwoFactor(id, userId, { id: actor.id, name: `${actor.fullName} (إدارة المنصة)` }, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
   }
 
   @Post('organizations/:id/admins/:userId/reset-password')

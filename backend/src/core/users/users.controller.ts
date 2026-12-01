@@ -1,5 +1,6 @@
 import { Throttle } from '@nestjs/throttler';
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { CurrentOrgUser, OrgUser, RequirePermissions } from '../auth/decorators';
 import { PasswordResetService } from '../auth/password-reset.service';
 import { CORE_PERMISSIONS } from '../core.manifest';
@@ -60,6 +61,32 @@ export class UsersController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   emailTempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
     return this.resets.emailByOrg(actor, id, dto.password);
+  }
+
+  /** التحقق بخطوتين لموظف: حالته وأجهزته الموثوقة وسجل دخوله */
+  @Get(':id/two-factor')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  twoFactor(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.users.twoFactorView(actor, id);
+  }
+
+  /** موظف فقد جواله: إلغاء التحقق بخطوتين وكل أجهزته الموثوقة */
+  @Post(':id/two-factor/reset')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(200)
+  twoFactorReset(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.users.twoFactorReset(actor, id, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
+  }
+
+  /** إلغاء جهاز موثوق لموظف */
+  @Post(':id/devices/:deviceId/revoke')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  @HttpCode(200)
+  revokeDevice(
+    @CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Param('deviceId', ParseUUIDPipe) deviceId: string, @Req() req: Request,
+  ) {
+    return this.users.revokeDevice(actor, id, deviceId, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
   }
 
   @Post()

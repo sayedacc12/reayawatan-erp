@@ -7,6 +7,8 @@ export interface UserRow {
   isSuperadmin: boolean;
   lastLoginAt: string | null;
   roles: RoleRef[];
+  /** طريقة التحقق بخطوتين إن فعّله المستخدم */
+  twoFactor?: 'totp' | 'sms' | null;
 }
 export interface RoleRow {
   id: string;

@@ -5,7 +5,7 @@ import { createHmac } from 'crypto';
  * staff يبقى JWT_SECRET نفسه حتى لا تنتهي جلسات الموظفين عند التحديث.
  * فلا يمكن لرمز بوابة المستفيدين أو الموردين أن يُقبل في غير بوابته حتى لو أخطأ حارس في فحص typ.
  */
-export type TokenKind = 'staff' | 'portal' | 'supplier';
+export type TokenKind = 'staff' | 'portal' | 'supplier' | 'mfa';
 
 export function tokenSecret(base: string, kind: TokenKind): string {
   if (!base) throw new Error('JWT_SECRET must be set');

@@ -7,6 +7,7 @@ import { passwordProblem } from '../../../validation';
 import IssueTempConfirm from '../../../components/IssueTempConfirm.vue';
 import TempPasswordDialog from '../../../components/TempPasswordDialog.vue';
 import WorkloadPanel from '../../../components/WorkloadPanel.vue';
+import AuthActivity, { type AuthEvent, type TrustedDevice } from '../../../components/AuthActivity.vue';
 import type { RoleRow, UserRow } from '../types';
 
 const session = useSession();
@@ -22,6 +23,57 @@ const filtered = computed(() => {
   if (!q) return users.value;
   return users.value.filter((u) => u.fullName.toLowerCase().includes(q) || u.email.includes(q));
 });
+
+// ---- التحقق بخطوتين والأجهزة الموثوقة وسجل الدخول لموظف ----
+interface SecurityView {
+  enabled: boolean; method: 'totp' | 'sms' | null; phoneHint: string | null; enabledAt: string | null; lockedUntil: string | null;
+  devices: TrustedDevice[]; events: AuthEvent[];
+}
+const secFor = ref<UserRow | null>(null);
+const sec = ref<SecurityView | null>(null);
+const secError = ref('');
+const secBusy = ref(false);
+const secDevice = ref<string | null>(null);
+async function openSecurity(u: UserRow) {
+  secFor.value = u;
+  sec.value = null;
+  secError.value = '';
+  try {
+    sec.value = await api<SecurityView>(`/users/${u.id}/two-factor`);
+  } catch (e) {
+    secError.value = (e as Error).message;
+  }
+}
+const canResetSec = computed(() => !!secFor.value && secFor.value.id !== session.user?.id && (!secFor.value.isSuperadmin || !!session.user?.isSuperadmin));
+async function resetTwoFactor() {
+  const u = secFor.value;
+  if (!u || !window.confirm(`إلغاء التحقق بخطوتين لـ ${u.fullName}؟ سيدخل بكلمة المرور وحدها حتى يفعّله من جديد، وتُلغى كل أجهزته الموثوقة.`)) return;
+  secBusy.value = true;
+  try {
+    await api(`/users/${u.id}/two-factor/reset`, { method: 'POST' });
+    toast.success('أُلغي التحقق بخطوتين لهذا المستخدم');
+    await openSecurity(u);
+    await load();
+  } catch (e) {
+    secError.value = (e as Error).message;
+  } finally {
+    secBusy.value = false;
+  }
+}
+async function revokeUserDevice(id: string) {
+  const u = secFor.value;
+  if (!u) return;
+  secDevice.value = id;
+  try {
+    await api(`/users/${u.id}/devices/${id}/revoke`, { method: 'POST' });
+    toast.success('أُلغي الجهاز');
+    await openSecurity(u);
+  } catch (e) {
+    secError.value = (e as Error).message;
+  } finally {
+    secDevice.value = null;
+  }
+}
 
 // ---- استعادة كلمة المرور: طلبات «نسيت كلمة المرور» وكلمات المرور المؤقتة ----
 interface ResetRow {
@@ -251,10 +303,14 @@ function formatDate(d: string | null) {
               </span>
               <span v-if="!u.isSuperadmin && !u.roles.length && !currentOf(u.id).length" class="muted">بدون دور</span>
             </td>
-            <td><span :class="['badge', u.isActive ? 'badge-success' : 'badge-muted']">{{ u.isActive ? 'نشط' : 'موقوف' }}</span></td>
+            <td>
+              <span :class="['badge', u.isActive ? 'badge-success' : 'badge-muted']">{{ u.isActive ? 'نشط' : 'موقوف' }}</span>
+              <span v-if="u.twoFactor" class="badge badge-primary" :title="u.twoFactor === 'totp' ? 'التحقق بخطوتين: تطبيق الرموز' : 'التحقق بخطوتين: رسالة نصية'">🔐 بخطوتين</span>
+            </td>
             <td class="muted">{{ formatDate(u.lastLoginAt) }}</td>
             <td v-if="canManage" class="row-actions">
               <button class="btn btn-sm" @click="openForm(u)">تعديل</button>
+              <button class="btn btn-sm" title="التحقق بخطوتين والأجهزة الموثوقة وسجل الدخول" @click="openSecurity(u)">الدخول والأجهزة</button>
               <button v-if="!u.isSuperadmin && u.isActive && roles.length" class="btn btn-sm" title="إسناد دور لمدة محددة أو حتى يُنهى" @click="openAssign(u)">تكليف</button>
               <button v-if="u.id !== session.user?.id && u.isActive && (!u.isSuperadmin || session.user?.isSuperadmin)" class="btn btn-sm" title="كلمة مرور مؤقتة يغيّرها عند أول دخول" @click="issueTemp(u.id, u.fullName)">كلمة مؤقتة</button>
             </td>
@@ -290,6 +346,27 @@ function formatDate(d: string | null) {
         </tbody>
       </table>
     </section>
+
+    <div v-if="secFor" class="modal-backdrop" @click.self="secFor = null" @keydown.esc="secFor = null">
+      <div class="card modal sec-modal">
+        <h2 style="margin-bottom: 12px">الدخول والأجهزة: {{ secFor.fullName }}</h2>
+        <div v-if="secError" class="alert alert-error">{{ secError }}</div>
+        <p v-if="!sec && !secError" class="muted">جارٍ التحميل…</p>
+        <template v-if="sec">
+          <p>
+            التحقق بخطوتين:
+            <strong v-if="sec.enabled">مفعّل ({{ sec.method === 'totp' ? 'تطبيق الرموز' : `رسالة نصية إلى ${sec.phoneHint ?? ''}` }})</strong>
+            <span v-else class="muted">غير مفعّل (اختياري، يفعّله المستخدم من صفحة «حسابي»)</span>
+            <br v-if="sec.lockedUntil" /><span v-if="sec.lockedUntil" class="field-error">موقوف مؤقتًا بعد محاولات رمز خاطئة حتى {{ formatDate(sec.lockedUntil) }}</span>
+          </p>
+          <button v-if="canResetSec && (sec.enabled || sec.devices.length)" type="button" class="btn btn-danger" :disabled="secBusy" @click="resetTwoFactor">
+            فقد جواله: إلغاء التحقق بخطوتين وأجهزته
+          </button>
+          <AuthActivity :devices="sec.devices" :events="sec.events" :busy-id="secDevice" @revoke="revokeUserDevice" />
+        </template>
+        <div class="modal-actions"><button type="button" class="btn" @click="secFor = null">إغلاق</button></div>
+      </div>
+    </div>
 
     <div v-if="assignFor" class="modal-backdrop" @click.self="assignFor = null" @keydown.esc="assignFor = null">
       <form class="card modal" @submit.prevent="saveAssign">
@@ -401,4 +478,5 @@ function formatDate(d: string | null) {
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .send-temp { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .roles-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.sec-modal { max-width: 820px; width: 100%; max-height: 88vh; overflow-y: auto; }
 </style>
