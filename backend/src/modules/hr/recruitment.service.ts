@@ -321,9 +321,12 @@ export class RecruitmentService implements OnApplicationBootstrap {
     };
   }
 
-  private async nextNo(em: EntityManager, org: string, table: 'hr_candidates' | 'hr_interviews', col: 'candidate_no' | 'interview_no') {
+  private async nextNo(em: EntityManager, org: string, table: 'hr_candidates' | 'hr_interviews') {
     await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${table}:${org}`]);
-    const [{ next }] = await em.query(`SELECT COALESCE(MAX(${col}), 0) + 1 AS next FROM ${table} WHERE organization_id = $1`, [org]);
+    const sql = table === 'hr_candidates'
+      ? 'SELECT COALESCE(MAX(candidate_no), 0) + 1 AS next FROM hr_candidates WHERE organization_id = $1'
+      : 'SELECT COALESCE(MAX(interview_no), 0) + 1 AS next FROM hr_interviews WHERE organization_id = $1';
+    const [{ next }] = await em.query(sql, [org]);
     return Number(next);
   }
 
@@ -341,7 +344,7 @@ export class RecruitmentService implements OnApplicationBootstrap {
     const org = actor.organizationId;
     if (dto.jobId) await this.job(org, dto.jobId);
     const c = await this.db.transaction(async (em) => {
-      const no = await this.nextNo(em, org, 'hr_candidates', 'candidate_no');
+      const no = await this.nextNo(em, org, 'hr_candidates');
       const repo = em.getRepository(HrCandidate);
       return repo.save(repo.create({
         organizationId: org, candidateNo: no, ...this.fields(dto), jobId: dto.jobId ?? null, engagement: dto.engagement, source: dto.source,
@@ -453,7 +456,7 @@ export class RecruitmentService implements OnApplicationBootstrap {
     try {
       const c = await this.db.transaction(async (em) => {
         // الرقم يُحجز بقفل المنشأة، فيُفحص التكرار بعده حتى لا يمر طلبان متزامنان بالبريد نفسه
-        const no = await this.nextNo(em, org, 'hr_candidates', 'candidate_no');
+        const no = await this.nextNo(em, org, 'hr_candidates');
         const repo = em.getRepository(HrCandidate);
         const dup = await repo.exists({
           where: { organizationId: org, email, postingId: posting ? posting.id : IsNull(), status: In(['new', 'screening', 'interview', 'pending', 'on_hold']) },
@@ -584,7 +587,7 @@ export class RecruitmentService implements OnApplicationBootstrap {
       const committee = await this.committee(org, dto.committee, em);
       if (committee.length < cfg.minCommittee) bad(`لجنة المقابلة ${cfg.minCommittee} أعضاء على الأقل (لائحة الموارد البشرية: شخصان على الأقل)`);
       const [{ round }] = await em.query(`SELECT COALESCE(MAX(round), 0) + 1 AS round FROM hr_interviews WHERE organization_id = $1 AND candidate_id = $2`, [org, c.id]);
-      const no = await this.nextNo(em, org, 'hr_interviews', 'interview_no');
+      const no = await this.nextNo(em, org, 'hr_interviews');
       const repo = em.getRepository(HrInterview);
       const i = await repo.save(repo.create({
         organizationId: org, interviewNo: no, candidateId: c.id, jobId, round: Number(round), interviewDate: dto.interviewDate, interviewTime: dto.interviewTime ?? null,
