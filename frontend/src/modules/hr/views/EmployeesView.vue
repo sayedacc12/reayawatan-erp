@@ -7,6 +7,7 @@ import { useSession } from '../../../stores/session';
 import ExcelImportDialog, { type ImportReport } from '../../../components/ExcelImportDialog.vue';
 import EmployeeForm from '../components/EmployeeForm.vue';
 import { P, STATUS_COLOR, fmtDate, sar, type EmpRow } from '../lib';
+import type { HireDraft } from '../recruitment';
 import '../../../shared/module.css';
 import '../hr.css';
 
@@ -30,6 +31,21 @@ async function load() {
 }
 onMounted(load);
 watch(status, load);
+/** التعيين من مرشح معتمد بعد المقابلة الشخصية (زر «تعيين» في صفحة المرشح) */
+const candidate = ref<HireDraft | null>(null);
+onMounted(async () => {
+  if (!/^[0-9a-f-]{36}$/i.test(String(route.query.candidate ?? ""))) return;
+  try {
+    candidate.value = await api<HireDraft>(`/hr/recruitment/candidates/${encodeURIComponent(String(route.query.candidate))}/hire`);
+    show.value = true;
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+});
+function closeForm() {
+  show.value = false;
+  candidate.value = null;
+}
 const shown = computed(() => rows.value.filter((r) => !search.value || r.fullName.includes(search.value) || r.nationalId.includes(search.value) || r.jobTitle.includes(search.value) || String(r.employeeNo) === search.value));
 const QIWA_C: Record<string, string> = { documented: '#10b981', pending: '#f59e0b', not_documented: '#ef4444' };
 const QIWA_L: Record<string, string> = { documented: 'موثّق', pending: 'بانتظار الموافقة', not_documented: 'غير موثّق' };
@@ -40,7 +56,7 @@ const total = computed(() => shown.value.reduce((s, r) => s + (r.gross ?? 0), 0)
   <div>
     <section class="pm-hero hr-hero">
       <div><p class="pm-kicker">شؤون الموظفين</p><h1>الموظفون</h1><p class="pm-sub">ملف كل موظف وعقده وراتبه وأرصدة إجازاته ومكافأة نهاية خدمته.</p></div>
-      <div class="pm-actions"><button v-if="session.can(P.employees) && session.can(P.salaries)" class="btn" @click="importing = true">استيراد من Excel</button><button v-if="session.can(P.employees)" class="btn hr-glow" @click="show = true">موظف جديد</button></div>
+      <div class="pm-actions"><button v-if="session.can(P.employees) && session.can(P.salaries)" class="btn" @click="importing = true">استيراد من Excel</button><RouterLink v-if="session.can(P.recruitment)" to="/hr/recruitment" class="btn">التوظيف والمقابلات</RouterLink><button v-if="session.can(P.employees)" class="btn hr-glow" @click="show = true">موظف جديد</button></div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
     <section class="card pm-panel">
@@ -89,6 +105,6 @@ const total = computed(() => shown.value.reduce((s, r) => s + (r.gross ?? 0), 0)
         </div>
       </template>
     </ExcelImportDialog>
-    <EmployeeForm v-if="show" @close="show = false" @saved="(id) => router.push(`/hr/employees/${id}`)" />
+    <EmployeeForm v-if="show" :candidate="candidate" @close="closeForm" @saved="(id) => router.push(`/hr/employees/${id}`)" />
   </div>
 </template>

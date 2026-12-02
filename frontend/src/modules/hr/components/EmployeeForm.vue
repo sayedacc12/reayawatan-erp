@@ -6,10 +6,11 @@ import { useToast } from '../../../stores/toast';
 import DraftBanner from '../../../shared/DraftBanner.vue';
 import { useDraft } from '../../../shared/useDraft';
 import { CONTRACT_TYPES, QIWA, sar, type AllowanceType, type EmpRow, type Grade, type JobRow, type Unit } from '../lib';
+import type { HireDraft } from '../recruitment';
 
 /** نموذج الموظف: البيانات الشخصية، الوظيفة والعقد، الراتب وبدلاته، التأمينات والمستندات */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const props = defineProps<{ employee?: any | null }>();
+const props = defineProps<{ employee?: any | null; candidate?: HireDraft | null }>();
 const emit = defineEmits<{ close: []; saved: [id: string] }>();
 const toast = useToast();
 const jobs = ref<JobRow[]>([]);
@@ -21,6 +22,8 @@ const types = ref<AllowanceType[]>([]);
 const users = ref<{ id: string; fullName: string; email: string; isActive: boolean; employeeId: string | null; employeeName: string | null }[]>([]);
 const saving = ref(false);
 const e = props.employee;
+/** التعيين من مرشح اعتُمد بعد المقابلة الشخصية: تُعبأ بياناته ووظيفته */
+const cand = e ? null : props.candidate ?? null;
 const form = reactive({
   fullName: e?.fullName ?? '', nationalId: e?.nationalId ?? '', nationality: e?.nationality ?? 'سعودي', isSaudi: e?.isSaudi ?? true, gender: e?.gender ?? 'male',
   birthDate: e?.birthDate ?? '', phone: e?.phone ?? '', email: e?.email ?? '', jobId: e?.jobId ?? '', unitId: e?.unitId ?? '', managerId: e?.managerId ?? '',
@@ -32,9 +35,15 @@ const form = reactive({
   salaryException: e?.salaryException ?? '', iban: e?.iban ?? '', gosiNumber: e?.gosiNumber ?? '', gosiFirstRegistration: e?.gosiFirstRegistration ?? '',
   idExpiry: e?.idExpiry ?? '', passportExpiry: e?.passportExpiry ?? '', leaveOpeningAnnual: e?.leaveOpening?.annual ?? '', leaveOpeningDate: e?.leaveOpeningDate ?? '',
 });
+if (cand) {
+  Object.assign(form, {
+    fullName: cand.fullName, email: cand.email ?? '', phone: cand.phone ?? '', isSaudi: cand.isSaudi, nationality: cand.isSaudi ? 'سعودي' : cand.nationality ?? '',
+    gender: cand.gender ?? 'male', jobId: cand.jobId ?? '', employmentKind: cand.employmentKind,
+  });
+}
 // مسودة تلقائية لكل موظف (أو للموظف الجديد) حتى لا تضيع البيانات المدخلة
 // تُحفظ بيانات التوظيف فقط؛ الراتب والبدلات والهوية والآيبان والتواصل وتاريخ الميلاد لا تُحفظ في المسودة
-const draft = useDraft(`hr.employee.${e?.id ?? 'new'}`, form, {
+const draft = useDraft(`hr.employee.${e?.id ?? (cand ? `cand-${cand.candidateId}` : 'new')}`, form, {
   keep: ['fullName', 'nationality', 'isSaudi', 'gender', 'jobId', 'unitId', 'managerId', 'step', 'hireDate', 'contractType', 'contractStart',
     'contractEnd', 'probationEnd', 'qiwaStatus', 'attendanceCode', 'attendanceExempt', 'leaveOpeningDate'],
 });
@@ -93,6 +102,7 @@ async function save() {
       salaryException: nn(form.salaryException), iban: nn(form.iban.replace(/\s/g, '').toUpperCase()), gosiNumber: nn(form.gosiNumber), gosiFirstRegistration: nn(form.gosiFirstRegistration),
       idExpiry: nn(form.idExpiry), passportExpiry: nn(form.passportExpiry),
       leaveOpening: form.leaveOpeningAnnual === '' ? {} : { annual: Number(form.leaveOpeningAnnual) }, leaveOpeningDate: nn(form.leaveOpeningDate),
+      ...(cand ? { candidateId: cand.candidateId } : {}),
     };
     const r = e ? await api<{ id: string }>(`/hr/employees/${e.id}`, { method: 'PATCH', json: body }) : await api<{ id: string }>('/hr/employees', { method: 'POST', json: body });
     draft.discard();
@@ -109,7 +119,8 @@ async function save() {
 <template>
   <div class="modal-backdrop" @click.self="emit('close')">
     <form class="card modal modal-wide" style="max-width: 900px" @submit.prevent="save">
-      <h2>{{ e ? `تعديل بيانات ${e.fullName}` : 'موظف جديد' }}</h2>
+      <h2>{{ e ? `تعديل بيانات ${e.fullName}` : cand ? `تعيين ${cand.fullName}` : 'موظف جديد' }}</h2>
+      <p v-if="cand" class="alert alert-success">تعيين من مرشح اعتُمد تعيينه بعد المقابلة الشخصية. الوظيفة هي التي أُجريت عليها المقابلة، ويُسجَّل المرشح «تم التعيين» عند الحفظ.</p>
       <DraftBanner :found="draft.found.value" :saved-at="draft.savedAt.value" @restore="draft.restore()" @discard="draft.discard()" note="الراتب والبدلات والهوية والآيبان وبيانات التواصل وتاريخ الميلاد لا تُحفظ في المسودة." />
       <div class="hr-sec">البيانات الشخصية</div>
       <div class="hr-fields">

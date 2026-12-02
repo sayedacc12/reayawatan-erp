@@ -13,10 +13,13 @@ import {
   serviceSpan, wageFor, wageTotal,
 } from './hr-policy';
 import { partsOf } from './org.service';
+import { interviewRequired, linkHire } from './recruitment.service';
 
 export const CONTRACT_AR: Record<ContractType, string> = { fixed: 'محدد المدة', indefinite: 'غير محدد المدة', part_time: 'دوام جزئي', temporary: 'مؤقت / موسمي' };
 export const QIWA_AR: Record<QiwaStatus, string> = { documented: 'موثّق في قوى', pending: 'بانتظار موافقة الموظف', not_documented: 'غير موثّق' };
 export const LEAVE_STATUS_AR: Record<LeaveStatus, string> = { pending: 'بانتظار الاعتماد', approved: 'معتمدة', rejected: 'مرفوضة', cancelled: 'ملغاة' };
+/** المرشح يُستخدم عند الإضافة فقط لربط التعيين بالمقابلة، وليس حقلًا في ملف الموظف */
+const withoutCandidate = ({ candidateId: _candidate, ...rest }: EmployeeDto) => rest;
 export const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const lastDay = (month: string) => {
   const [y, m] = month.split('-').map(Number);
@@ -228,15 +231,18 @@ export class PeopleService {
   async create(actor: OrgUser, dto: EmployeeDto) {
     const org = actor.organizationId;
     const policy = await this.core.policy(org);
+    const { candidateId, ...data } = dto;
     const v = await this.validate(org, dto, policy);
     const id = await this.db.transaction(async (em) => {
       const no = await this.core.nextNo(em, org, 'nextEmployeeNo');
       const repo = em.getRepository(HrEmployee);
       const e = await repo.save(repo.create({
-        ...dto, organizationId: org, employeeNo: no, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening,
+        ...data, organizationId: org, employeeNo: no, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening,
         step: dto.step ?? 1, managerId: dto.managerId ?? null, salaryException: dto.salaryException ?? null,
       }));
       await this.syncUserName(em, actor, e, null);
+      // التعيين من مرشح اعتُمد بعد المقابلة الشخصية (أو رفض الإضافة إن كانت الإعدادات تشترط ذلك)
+      await linkHire(em, actor, candidateId, dto.jobId, e.id);
       return e.id;
     });
     return { id };
@@ -253,6 +259,10 @@ export class PeopleService {
    */
   async createMany(actor: OrgUser, dtos: EmployeeDto[], audit?: { fileName: string; fileSha256: string; skippedRows: number[] }) {
     const org = actor.organizationId;
+    // الاستيراد لا يمر بالمقابلة الشخصية: لا يُتاح ما دام شرط المقابلة قبل التعيين مفعّلًا (إيقافه من الإعدادات مسجل باسم من أوقفه)
+    if (await interviewRequired(this.db.manager, org)) {
+      throw new BadRequestException('استيراد الموظفين معطل لأن التعيين مشروط بالمقابلة الشخصية. لإدخال موظفين قائمين قبل النظام، أوقفوا الشرط مؤقتًا من إعدادات الموارد البشرية ← المقابلة الشخصية والتعيين، ثم أعيدوا تفعيله');
+    }
     const policy = await this.core.policy(org);
     const checked: { dto: EmployeeDto; v: Awaited<ReturnType<PeopleService['validate']>> }[] = [];
     for (const dto of dtos) checked.push({ dto, v: await this.validate(org, dto, policy) });
@@ -266,7 +276,7 @@ export class PeopleService {
         if (dto.userId && await repo.exists({ where: { organizationId: org, userId: dto.userId } })) throw new ConflictException(`حساب الدخول مربوط بموظف آخر (${dto.fullName})`);
         const no = await this.core.nextNo(em, org, 'nextEmployeeNo');
         const e = await repo.save(repo.create({
-          ...dto, organizationId: org, employeeNo: no, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening,
+          ...withoutCandidate(dto), organizationId: org, employeeNo: no, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening,
           step: dto.step ?? 1, managerId: dto.managerId ?? null, salaryException: dto.salaryException ?? null,
         }));
         ids.push(e.id);
@@ -322,7 +332,7 @@ export class PeopleService {
     const v = await this.validate(org, dto, policy, id);
     const oldName = e.fullName;
     Object.assign(e, {
-      ...dto, unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening, step: dto.step ?? e.step,
+      ...withoutCandidate(dto), unitId: v.unitId, gradeId: v.gradeId, probationEnd: v.probationEnd, leaveOpening: v.opening, step: dto.step ?? e.step,
       managerId: dto.managerId ?? null, salaryException: dto.salaryException ?? null,
     });
     await this.db.transaction(async (em) => {

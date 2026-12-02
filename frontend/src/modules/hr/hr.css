@@ -156,3 +156,10 @@
 .hr-edited td { background: rgba(245, 158, 11, .07); }
 .hr-edited td:first-child { box-shadow: inset -3px 0 0 #f59e0b; }
 .hr-edited-tag { margin-inline-start: 6px; border: 0; cursor: pointer; background: #f59e0b22; color: #b45309; font: inherit; font-size: .75rem; }
+
+/* التوظيف والمقابلات: قائمة البيانات وسجل الإجراءات */
+.hr-dl { display: grid; grid-template-columns: minmax(120px, 40%) 1fr; gap: 8px 12px; margin: 0; }
+.hr-dl dt { color: var(--muted, #64748b); font-size: 0.9em; }
+.hr-dl dd { margin: 0; }
+.hr-timeline { list-style: none; margin: 0; padding: 0; }
+.hr-timeline li { border-inline-start: 3px solid var(--border, #e2e8f0); padding: 6px 12px; margin-bottom: 6px; }

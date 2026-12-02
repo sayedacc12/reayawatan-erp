@@ -364,6 +364,10 @@ export class EmployeeDto {
 
   @Nullable() @DateField('تاريخ الرصيد الافتتاحي غير صحيح')
   leaveOpeningDate?: string | null;
+
+  /** المرشح المعتمد تعيينه بعد المقابلة الشخصية (عند الإضافة فقط) */
+  @Nullable() @IsUUID('4', { message: 'المرشح غير صحيح' })
+  candidateId?: string | null;
 }
 
 export class TerminateDto {

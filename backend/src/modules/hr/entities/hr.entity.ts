@@ -112,6 +112,22 @@ export interface DocumentType {
   sync: 'id' | 'passport' | null;
 }
 
+/** معيار في نموذج تقييم المقابلة الشخصية: يُقيَّم من 1 إلى 5، ووزنه من مجموع 100 */
+export interface InterviewCriterion { code: string; name: string; description: string | null; weight: number }
+export interface RecruitmentConfig {
+  criteria: InterviewCriterion[];
+  /** الحد الأدنى للنتيجة (من 100) لتوصية القبول */
+  passScore: number;
+  /** الحد الأدنى لعدد أعضاء لجنة المقابلة (لائحة الموارد البشرية: شخصان على الأقل) */
+  minCommittee: number;
+  /** لا يُضاف موظف أو متعاون جديد إلا من مرشح اعتُمد تعيينه بعد المقابلة */
+  requireInterview: boolean;
+  updatedByName?: string;
+  updatedAt?: string;
+  /** النسخة السابقة قبل آخر تعديل (للتدقيق) */
+  previous?: Record<string, unknown>;
+}
+
 /** إعدادات الموارد البشرية لكل جمعية: مستويات الهيكل والترقيم */
 @Entity('hr_settings')
 export class HrSettings {
@@ -143,6 +159,10 @@ export class HrSettings {
   /** إعدادات خطط التطوير والتدريب: مراحل الاعتماد وأنواع الأنشطة التطويرية */
   @Column({ name: 'development_config', type: 'jsonb', default: () => `'{}'` })
   developmentConfig!: Partial<DevelopmentConfig>;
+
+  /** الاستقطاب والمقابلات: معايير التقييم وأوزانها، درجة النجاح، الحد الأدنى للجنة، واشتراط المقابلة للتعيين */
+  @Column({ name: 'recruitment_config', type: 'jsonb', default: () => `'{}'` })
+  recruitmentConfig!: Partial<RecruitmentConfig>;
 
   /** أنواع مستندات أرشيف الموظف (الهوية، العقد الموقع، الشهادات...) وهل لها تاريخ انتهاء ومتى يُنبَّه قبله */
   @Column({ name: 'document_types', type: 'jsonb', nullable: true })
@@ -1727,7 +1747,285 @@ export class HrEmployeeImport {
   createdAt!: Date;
 }
 
+// ---------------- الاستقطاب والمقابلات الشخصية ----------------
+
+export const ENGAGEMENTS = ['staff', 'contractor'] as const;
+export type Engagement = (typeof ENGAGEMENTS)[number];
+export const CANDIDATE_SOURCES = ['website', 'manual', 'referral', 'platform', 'other'] as const;
+export type CandidateSource = (typeof CANDIDATE_SOURCES)[number];
+export type CandidateStatus = 'new' | 'screening' | 'interview' | 'pending' | 'approved' | 'rejected' | 'on_hold' | 'hired' | 'withdrawn';
+export type InterviewStatus = 'scheduled' | 'pending' | 'approved' | 'rejected' | 'on_hold' | 'cancelled';
+export type Recommendation = 'accept' | 'reject' | 'hold';
+export interface RecruitmentHistory { action: string; note: string | null; actorName: string; at: string }
+
+/** عضو لجنة المقابلة: موظف في النظام أو شخص من خارجه */
+export interface CommitteeMember { key: string; employeeId: string | null; name: string; title: string | null; role: 'chair' | 'member' }
+/** تقييم عضو لجنة واحد (نموذج QF-HR-02) */
+export interface MemberEvaluation {
+  memberKey: string;
+  scores: Record<string, number>;
+  /** النتيجة من 100 بالأوزان */
+  total: number;
+  strengths: string | null;
+  weaknesses: string | null;
+  recommendation: Recommendation;
+  note: string | null;
+  /** إقرار العضو بعدم وجود قرابة أو مصلحة مع المرشح */
+  noConflict: true;
+  enteredByName: string;
+  at: string;
+}
+/** التحقق قبل التعيين (لائحة الموارد البشرية، الاستقطاب والاختيار) */
+export interface HiringChecks { qualifications: boolean; experience: boolean; noLegalBar: boolean; noRelative: boolean }
+
+/** إعلان وظيفة يُنشر في صفحة التوظيف بالموقع */
+@Entity('hr_job_postings')
+@Index('IDX_hr_job_postings_org', ['organizationId', 'isPublished'])
+export class HrJobPosting {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'job_id', type: 'uuid' })
+  jobId!: string;
+
+  @Column({ type: 'varchar', length: 200 })
+  title!: string;
+
+  @Column({ type: 'varchar', length: 3000 })
+  summary!: string;
+
+  @Column({ type: 'varchar', length: 3000, nullable: true })
+  requirements!: string | null;
+
+  @Column({ type: 'varchar', length: 12, default: 'staff' })
+  engagement!: Engagement;
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  location!: string | null;
+
+  /** آخر يوم للتقديم (فارغ = مفتوح حتى الإغلاق) */
+  @Column({ name: 'closes_on', type: 'date', nullable: true })
+  closesOn!: string | null;
+
+  @Column({ name: 'is_published', default: false })
+  isPublished!: boolean;
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/** المرشح: متقدم من صفحة التوظيف بالموقع، أو مضاف من شؤون الموظفين */
+@Entity('hr_candidates')
+@Index('UQ_hr_candidates_no', ['organizationId', 'candidateNo'], { unique: true })
+@Index('IDX_hr_candidates_status', ['organizationId', 'status'])
+export class HrCandidate {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'candidate_no', type: 'int' })
+  candidateNo!: number;
+
+  @Column({ name: 'full_name', type: 'varchar', length: 200 })
+  fullName!: string;
+
+  @Column({ type: 'varchar', length: 200 })
+  email!: string;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  phone!: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  city!: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  nationality!: string | null;
+
+  @Column({ type: 'varchar', length: 6, nullable: true })
+  gender!: 'male' | 'female' | null;
+
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  education!: string | null;
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  specialization!: string | null;
+
+  @Column({ name: 'experience_years', type: 'int', nullable: true })
+  experienceYears!: number | null;
+
+  @Column({ name: 'current_employer', type: 'varchar', length: 200, nullable: true })
+  currentEmployer!: string | null;
+
+  /** متى يستطيع المباشرة (فوري، شهر ...) */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  availability!: string | null;
+
+  @Column({ name: 'cover_letter', type: 'varchar', length: 3000, nullable: true })
+  coverLetter!: string | null;
+
+  /** إفصاح المتقدم عن قرابة لعضو مجلس أو للمدير التنفيذي أو لمسؤول في الشركة */
+  @Column({ name: 'relative_disclosure', type: 'varchar', length: 500, nullable: true })
+  relativeDisclosure!: string | null;
+
+  @Column({ type: 'varchar', length: 12, default: 'manual' })
+  source!: CandidateSource;
+
+  @Column({ name: 'posting_id', type: 'uuid', nullable: true })
+  postingId!: string | null;
+
+  /** الوظيفة المرشح لها (فارغة في الطلب العام حتى تحددها شؤون الموظفين) */
+  @Column({ name: 'job_id', type: 'uuid', nullable: true })
+  jobId!: string | null;
+
+  @Column({ type: 'varchar', length: 12, default: 'staff' })
+  engagement!: Engagement;
+
+  @Column({ name: 'cv_key', type: 'varchar', length: 200, nullable: true })
+  cvKey!: string | null;
+
+  @Column({ name: 'cv_name', type: 'varchar', length: 200, nullable: true })
+  cvName!: string | null;
+
+  @Column({ type: 'varchar', length: 12, default: 'new' })
+  status!: CandidateStatus;
+
+  @Column({ type: 'varchar', length: 1000, nullable: true })
+  note!: string | null;
+
+  /** ملف الموظف الذي أُنشئ عند التعيين */
+  @Column({ name: 'employee_id', type: 'uuid', nullable: true })
+  employeeId!: string | null;
+
+  /** موافقة المتقدم على معالجة بياناته لغرض التوظيف (نظام حماية البيانات الشخصية) */
+  @Column({ name: 'consent_at', type: 'timestamptz', nullable: true })
+  consentAt!: Date | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: RecruitmentHistory[];
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/** المقابلة الشخصية: لجنتها، ونموذج تقييمها (QF-HR-02)، وتوصيتها (QF-HR-03)، واعتماد التعيين */
+@Entity('hr_interviews')
+@Index('UQ_hr_interviews_no', ['organizationId', 'interviewNo'], { unique: true })
+@Index('IDX_hr_interviews_candidate', ['organizationId', 'candidateId'])
+export class HrInterview {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'interview_no', type: 'int' })
+  interviewNo!: number;
+
+  @Column({ name: 'candidate_id', type: 'uuid' })
+  candidateId!: string;
+
+  @Column({ name: 'job_id', type: 'uuid' })
+  jobId!: string;
+
+  /** رقم الجولة للمرشح نفسه (مقابلة ثانية بعد التعليق مثلًا) */
+  @Column({ type: 'int', default: 1 })
+  round!: number;
+
+  @Column({ name: 'interview_date', type: 'date' })
+  interviewDate!: string;
+
+  @Column({ name: 'interview_time', type: 'varchar', length: 5, nullable: true })
+  interviewTime!: string | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'in_person' })
+  mode!: 'in_person' | 'remote' | 'phone';
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  location!: string | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  committee!: CommitteeMember[];
+
+  /** معايير التقييم كما كانت عند إنشاء المقابلة (لا تتغير بتعديل الإعدادات لاحقًا) */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  criteria!: InterviewCriterion[];
+
+  @Column({ name: 'pass_score', type: 'int' })
+  passScore!: number;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  evaluations!: MemberEvaluation[];
+
+  /** متوسط نتائج أعضاء اللجنة من 100 */
+  @Column({ type: 'numeric', precision: 5, scale: 2, nullable: true, transformer: num })
+  score!: number | null;
+
+  @Column({ type: 'varchar', length: 6, nullable: true })
+  recommendation!: Recommendation | null;
+
+  @Column({ name: 'recommendation_note', type: 'varchar', length: 2000, nullable: true })
+  recommendationNote!: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  checks!: HiringChecks | null;
+
+  @Column({ name: 'recommended_by_name', type: 'varchar', length: 200, nullable: true })
+  recommendedByName!: string | null;
+
+  @Column({ name: 'recommended_at', type: 'timestamptz', nullable: true })
+  recommendedAt!: Date | null;
+
+  @Column({ type: 'varchar', length: 10, default: 'scheduled' })
+  status!: InterviewStatus;
+
+  @Column({ name: 'decision_note', type: 'varchar', length: 2000, nullable: true })
+  decisionNote!: string | null;
+
+  /** رقم قرار مجلس المديرين إن كانت الوظيفة مما يعتمده المجلس */
+  @Column({ name: 'board_decision_ref', type: 'varchar', length: 100, nullable: true })
+  boardDecisionRef!: string | null;
+
+  @Column({ name: 'decided_by_id', type: 'uuid', nullable: true })
+  decidedById!: string | null;
+
+  @Column({ name: 'decided_by_name', type: 'varchar', length: 200, nullable: true })
+  decidedByName!: string | null;
+
+  @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
+  decidedAt!: Date | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: RecruitmentHistory[];
+
+  @Column({ name: 'created_by_name', type: 'varchar', length: 200 })
+  createdByName!: string;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
 export const HR_ENTITIES = [
+  HrJobPosting, HrCandidate, HrInterview,
   HrEmployeeDocument, HrContractTemplate, HrSeparation, HrRequestType, HrRequest, HrAdvance, HrAdvanceRepayment,
   HrExpenseProfile, HrDevPlan, HrSuccessionCandidate, HrAllowanceType, HrAttendanceDevice, HrAttendancePunch, HrAttendanceImport, HrAttendanceMark, HrPayrollRun, HrEmployeeImport,
   HrSettings, HrPolicyVersion, HrUnit, HrGrade, HrCompetency, HrJob, HrStaffingPlan, HrEmployee, HrLeaveRequest, HrPerformanceCard,

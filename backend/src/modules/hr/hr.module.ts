@@ -26,6 +26,8 @@ import { IclockController, PayrollController } from './payroll.controller';
 import { PayrollService } from './payroll.service';
 import { PeopleService } from './people.service';
 import { PerformanceService } from './performance.service';
+import { PublicCareersController, RecruitmentController } from './recruitment.controller';
+import { RecruitmentService } from './recruitment.service';
 
 /**
  * الموارد البشرية. ترتبط بالنظام المالي في مسير الرواتب: قيد استحقاق الرواتب عند الاعتماد النهائي،
@@ -33,8 +35,8 @@ import { PerformanceService } from './performance.service';
  */
 @Module({
   imports: [TypeOrmModule.forFeature(HR_ENTITIES), AccountingModule, CoreModule],
-  controllers: [HrController, PayrollController, IclockController, DevelopmentController, SelfServiceController, SeparationController, ContractsController, DocumentsController],
-  providers: [HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, HrReports, RequestsService, SelfServiceService, HrTasks, SeparationService, TeamFilesService, ContractsService, DocumentsService, EmployeeImportService],
-  exports: [ContractsService, DocumentsService, HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, RequestsService, SelfServiceService, SeparationService],
+  controllers: [HrController, PayrollController, IclockController, DevelopmentController, SelfServiceController, SeparationController, ContractsController, DocumentsController, RecruitmentController, PublicCareersController],
+  providers: [HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, HrReports, RequestsService, SelfServiceService, HrTasks, SeparationService, TeamFilesService, ContractsService, DocumentsService, EmployeeImportService, RecruitmentService],
+  exports: [RecruitmentService, ContractsService, DocumentsService, HrCore, OrgService, PeopleService, PerformanceService, AttendanceService, PayrollService, DevelopmentService, RequestsService, SelfServiceService, SeparationService],
 })
 export class HrModule {}
