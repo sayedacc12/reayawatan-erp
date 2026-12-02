@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/main';
 import { PeopleService } from '../src/modules/hr/people.service';
 import { RecruitmentService } from '../src/modules/hr/recruitment.service';
+import { RecruitmentScreen1798510000000 } from '../src/migrations/1798510000000-RecruitmentScreen';
 
 /**
  * التوظيف والمقابلات الشخصية (QP-HR-01): إعلان الوظيفة في صفحة التوظيف بالموقع، التقديم بالسيرة الذاتية، إضافة مرشح
@@ -106,6 +107,25 @@ describe('Recruitment and personal interviews', () => {
     // الاستيراد من Excel لا يتجاوز شرط المقابلة
     const me = await http.get('/api/auth/me').set(as(tk.hr)).expect(200);
     await expect(app.get(PeopleService).createMany({ organizationId: me.body.user.organizationId } as never, [])).rejects.toThrow('المقابلة الشخصية');
+  });
+
+  it('adds the recruitment screen to a company whose screens are limited, so it shows after the update', async () => {
+    const db = app.get(DataSource);
+    const me = await http.get('/api/auth/me').set(as(tk.hr)).expect(200);
+    const org = me.body.user.organizationId;
+    await db.query(`UPDATE organizations SET allowed_screens = '["/hr", "/hr/employees"]'::jsonb WHERE id = $1`, [org]);
+    const hidden = await http.get('/api/auth/me').set(as(tk.hr)).expect(200);
+    expect(hidden.body.screens.hidden).toContain('/hr/recruitment');
+    const qr = db.createQueryRunner();
+    await new RecruitmentScreen1798510000000().up(qr);
+    await new RecruitmentScreen1798510000000().up(qr);
+    await qr.release();
+    const [{ s }] = await db.query(`SELECT allowed_screens AS s FROM organizations WHERE id = $1`, [org]);
+    expect(s.filter((x: string) => x === '/hr/recruitment')).toHaveLength(1);
+    const shown = await http.get('/api/auth/me').set(as(tk.hr)).expect(200);
+    expect(shown.body.screens.allowed).toContain('/hr/recruitment');
+    expect(shown.body.user.permissions).toContain('hr.recruitment.manage');
+    await db.query(`UPDATE organizations SET allowed_screens = NULL WHERE id = $1`, [org]);
   });
 
   it('publishes a job posting on the careers page and accepts applications with a PDF CV', async () => {
