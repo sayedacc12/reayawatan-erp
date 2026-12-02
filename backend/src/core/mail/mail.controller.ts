@@ -30,14 +30,19 @@ export class MailController {
   }
 
   @Put('settings')
-  save(@Body() dto: MailSettingsDto) {
-    return this.mail.saveSettings(dto as never);
+  save(@Body() dto: MailSettingsDto, @CurrentUser() user: AuthUser) {
+    return this.mail.saveSettings(dto as never, { id: user.id, name: user.fullName });
   }
 
   @Post('test')
   @Throttle({ default: { limit: 10, ttl: 600_000 } })
   test(@Body() dto: MailTestDto, @CurrentUser() user: AuthUser) {
     return this.mail.sendTest(dto.to, user.fullName);
+  }
+
+  @Get('history')
+  history() {
+    return this.mail.history();
   }
 
   @Get('log')
@@ -51,7 +56,7 @@ export class MailController {
   }
 
   @Post('log/:id/retry')
-  retry(@Param('id', ParseUUIDPipe) id: string) {
-    return this.mail.retry(id);
+  retry(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.mail.retry(id, undefined, { id: user.id, name: user.fullName });
   }
 }
