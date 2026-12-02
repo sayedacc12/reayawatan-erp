@@ -52,5 +52,6 @@ cd ~/reayawatan-erp && git pull origin main && bash deploy/setup.sh
 ```
 
 ## 5. البريد والنسخ الاحتياطي
-- البريد الصادر: `bash deploy/mail-setup.sh` (Zoho Mail: الخادم `smtp.zoho.com` المنفذ 465، بصندوق مثل `no-reply@reayawatan.com` وكلمة مرور تطبيق من إعدادات أمان Zoho)
+- البريد الصادر: `cd ~/reayawatan-erp && bash deploy/mail-setup.sh` (Zoho Mail بدومين خاص: الخادم `smtppro.zoho.com` المنفذ 465، بصندوق موجود فعلًا مثل `info@reayawatan.com` وكلمة مرور تطبيق لهذا الصندوق من Zoho: My Account ← Security ← App Passwords). الأمر يجرّب الدخول بعد الحفظ ويعرض النتيجة. بعدها: الموقع ← البريد الإلكتروني ← «إرسال رسالة تجريبية».
+- النظام يرسل فقط ولا يستقبل: قراءة الوارد والرد من Zoho Mail (الويب أو التطبيق). ردود المستلمين وإشعارات الإدارة تذهب افتراضيًا إلى `info@reayawatan.com`.
 - النسخ الاحتياطي: `deploy/BACKUP.md` (المؤقت `rw-backup.timer` يُجهَّز تلقائيًا، ويبقى ربط الوجهات مرة واحدة)

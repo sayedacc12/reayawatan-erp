@@ -122,8 +122,9 @@ export class LeadsService {
       const n = await this.content.notify(org);
       let to = n.emails;
       if (!to.length) {
+        // لا عناوين في إعدادات الموقع: مديرو الشركة، وبريد إشعارات الإدارة من شاشة البريد (info@ لرعاية وطن)
         const admins = await this.db.getRepository(User).find({ where: { organizationId: org, isSuperadmin: true, isActive: true }, select: { email: true } });
-        to = admins.map((a) => a.email);
+        to = [...admins.map((a) => a.email), ...(await this.mail.settings()).adminEmails];
       }
       const origin = publicOrigin();
       const m = mailLayout({

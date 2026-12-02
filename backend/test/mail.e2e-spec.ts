@@ -79,6 +79,11 @@ describe('Outbound mail', () => {
       .send({ senderName: 'سنابل', replyTo: 'Support@Sanabelerp.com', dailyLimit: 450 }).expect(200);
     expect(ok.body.settings.replyTo).toBe('support@sanabelerp.com');
     expect(ok.body.configured).toBe(true);
+    // تغيير بريد الرد يُسجَّل ويُنبَّه به مستلمو إشعارات الإدارة السابقون (هنا بريد الإرسال)
+    expect(await mail.processQueue()).toBe(1);
+    expect(mail.sentTo('sayed.acc1@gmail.com')[0].subject).toContain('تغيّرت إعدادات البريد');
+    const hist = await http.get('/api/platform/mail/history').set(as(platform)).expect(200);
+    expect(hist.body[0]).toMatchObject({ action: 'settings', before: { replyTo: null }, after: { replyTo: 'support@sanabelerp.com' } });
     const orgToken = (await http.post('/api/auth/login').send({ login: 'boss@mail-org.org', password: 'Admin12345', organization: 'mail-org' })).body.accessToken;
     await http.get('/api/platform/mail').set(as(orgToken)).expect(403);
   });
