@@ -40,6 +40,7 @@ export const SEO_PAGES: SeoPage[] = [
   { path: '/book', title: 'احجز جلسة تشخيص مجانية', h1: 'احجز جلسة تشخيص مجانية', priority: '0.9', changefreq: 'weekly', description: 'احجز جلسة تشخيص مجانية مع مستشاري رعاية وطن لمناقشة احتياج جمعيتك أو منظمتك في التخطيط والحوكمة والتمويل والتقنية.' },
   { path: '/guides', title: 'الأدلة المجانية', h1: 'مكتبة الأدلة المجانية', priority: '0.8', changefreq: 'weekly', description: 'أدلة عملية مجانية كتبها مستشارو رعاية وطن للجمعيات والمؤسسات غير الربحية في التخطيط والحوكمة والاستدامة المالية وقياس الأثر.' },
   { path: '/contact', title: 'تواصل معنا', h1: 'تواصل معنا', priority: '0.8', changefreq: 'monthly', description: 'تواصل مع رعاية وطن في الرياض: info@reayawatan.com، جوال وواتساب ‎+966564355564، من الأحد إلى الخميس 9 صباحاً حتى 2 ظهراً.' },
+  { path: '/careers', title: 'التوظيف', h1: 'التوظيف', priority: '0.6', changefreq: 'weekly', description: 'انضموا إلى فريق رعاية وطن: الوظائف المتاحة في الاستشارات للقطاع غير الربحي والقطاع الصحي، ونموذج التقديم بالسيرة الذاتية.' },
   ...SERVICES_SEO.map((s) => ({ path: `/services/${s.slug}`, title: s.title, h1: s.title, description: s.description, priority: '0.7', changefreq: 'monthly' as const })),
 ];
 

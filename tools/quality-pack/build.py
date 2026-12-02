@@ -372,7 +372,7 @@ def manual_pack(path, common):
         d.append(doc(SY['guide_code'], 'instruction', sys_code, f'دليل المستخدم: {SY["name"]}', ['7.5', '7.3'], secs, owner_role, [SY['manual_code']]))
 
     label = f'دليل إجراءات {SY["name"]} {SY["manual_code"]} وإجراءاته ونماذجه ودليل المستخدم'
-    return {'key': f'manual-{sys_code.lower()}', 'label': label, 'documents': d, 'maps': maps}
+    return {'key': SY.get('pack_key', f'manual-{sys_code.lower()}'), 'label': label, 'documents': d, 'maps': maps}
 
 
 def main():

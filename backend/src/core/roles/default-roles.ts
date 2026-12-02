@@ -35,7 +35,7 @@ export const DEFAULT_ROLES: DefaultRole[] = [
     permissions: [
       ...EVERYONE,
       A.read, A.reports, A.approveVouchers, A.approveReceiptCancel, A.reopenPeriods, A.assetsRead,
-      H.read, H.reports, H.salaries, H.approveJobs, H.approvePlans, H.approvePayroll, H.approveSeparations, H.approveLeaves, H.approvePerformance, H.approveDevelopment,
+      H.read, H.reports, H.salaries, H.approveJobs, H.approvePlans, H.approveRecruitment, H.approvePayroll, H.approveSeparations, H.approveLeaves, H.approvePerformance, H.approveDevelopment,
       PR.read, PR.suppliersRead, PR.reports, PR.approveSuppliers, PR.approveRequests, PR.approveOrders, PR.approveOrdersHigh, PR.stockApprove, PR.issueApprove,
       PR.contractsApprove, PR.evaluationsApprove, PR.invoicesOverride,
       PL.read, PL.reports, PL.approve, PL.budgetsApprove,
@@ -83,7 +83,7 @@ export const DEFAULT_ROLES: DefaultRole[] = [
     permissions: [
       ...EVERYONE,
       H.read, H.structure, H.jobs, H.grades, H.competencies, H.plans, H.employees, H.salaries, H.attendance, H.payroll,
-      H.separations, H.leaves, H.performance, H.development, H.policy, H.requests, H.approveRequests, H.reports, H.settings,
+      H.separations, H.recruitment, H.leaves, H.performance, H.development, H.policy, H.requests, H.approveRequests, H.reports, H.settings,
       PL.read,
     ],
   },

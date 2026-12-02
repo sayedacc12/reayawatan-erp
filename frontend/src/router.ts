@@ -37,6 +37,7 @@ export const router = createRouter({
         { path: 'services/:slug', component: () => import('./web/pages/Service.vue'), meta: { open: true, web: true } },
         { path: 'assess', component: () => import('./web/pages/Assess.vue'), meta: { open: true, web: true } },
         { path: 'contact', component: () => import('./web/pages/Contact.vue'), meta: { open: true, web: true } },
+        { path: 'careers', component: () => import('./web/pages/Careers.vue'), meta: { open: true, web: true } },
         { path: 'book', component: () => import('./web/pages/Book.vue'), meta: { open: true, web: true } },
         { path: 'book/manage/:token', component: () => import('./web/pages/BookManage.vue'), meta: { open: true, web: true } },
         { path: 'guides', component: () => import('./web/pages/Guides.vue'), meta: { open: true, web: true } },

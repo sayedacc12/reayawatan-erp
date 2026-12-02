@@ -12,6 +12,7 @@ import { OrgService } from './org.service';
 import { PayrollService } from './payroll.service';
 import { CONTRACT_AR, LEAVE_STATUS_AR, PeopleService, QIWA_AR } from './people.service';
 import { PerformanceService } from './performance.service';
+import { CANDIDATE_STATUS_AR, RECOMMENDATION_AR, SOURCE_AR } from './recruitment.service';
 
 const EMP_STATUS: Record<string, string> = { active: 'على رأس العمل', terminated: 'منتهية خدمته' };
 const GENDER: Record<string, string> = { male: 'ذكر', female: 'أنثى' };
@@ -327,6 +328,33 @@ export class HrReports implements OnModuleInit {
             code: r.code, title: r.title, unitName: r.unitName, holders: r.holders.map((h) => h.fullName).join('، ') || 'شاغرة', backup: r.backupJobTitle,
             candidates: r.candidates.map((c) => `${c.fullName} (${c.readinessLabel})`).join('، ') || null, state: ar(SUCCESSION, r.status),
             _style: r.status === 'none' ? 'strong' as const : undefined,
+          }));
+        },
+      },
+      {
+        ...base, permission: [P.recruitment, P.approveRecruitment], code: 'hr.recruitment', category: 'التوظيف والمقابلات', title: 'سجل المرشحين والمقابلات (QR-HR-01)',
+        description: 'كل مرشح بمصدره والوظيفة ونتيجة آخر مقابلة وتوصية اللجنة وقرار الاعتماد', link: '/hr/recruitment/candidates/{id}', orientation: 'landscape',
+        filters: [selectFilter('status', 'الحالة', CANDIDATE_STATUS_AR), selectFilter('source', 'المصدر', SOURCE_AR)],
+        columns: [
+          { key: 'candidateNo', label: 'الرقم', type: 'number' }, { key: 'fullName', label: 'المرشح' }, { key: 'jobTitle', label: 'الوظيفة' },
+          { key: 'source', label: 'المصدر' }, { key: 'createdAt', label: 'تاريخ الطلب', type: 'date' }, { key: 'interviewDate', label: 'المقابلة', type: 'date' },
+          { key: 'score', label: 'النتيجة من 100', type: 'number' }, { key: 'recommendation', label: 'توصية اللجنة' }, { key: 'decidedBy', label: 'المعتمد' },
+          { key: 'state', label: 'الحالة' },
+        ],
+        run: async (u, f) => {
+          const rows: { id: string; candidate_no: number; full_name: string; job_title: string | null; source: string; created_at: string; status: string;
+            interview_date: string | null; score: string | null; recommendation: string | null; decided_by_name: string | null }[] = await this.db.query(
+            `SELECT c.id, c.candidate_no, c.full_name, j.title AS job_title, c.source, c.created_at, c.status, i.interview_date, i.score, i.recommendation, i.decided_by_name
+               FROM hr_candidates c
+               LEFT JOIN hr_jobs j ON j.id = c.job_id AND j.organization_id = c.organization_id
+               LEFT JOIN LATERAL (SELECT interview_date, score, recommendation, decided_by_name FROM hr_interviews x
+                                   WHERE x.organization_id = c.organization_id AND x.candidate_id = c.id AND x.status <> 'cancelled' ORDER BY x.round DESC LIMIT 1) i ON true
+              WHERE c.organization_id = $1 AND ($2::text IS NULL OR c.status = $2) AND ($3::text IS NULL OR c.source = $3)
+              ORDER BY c.candidate_no DESC`, [org(u).organizationId, f.status || null, f.source || null]);
+          return rows.map((r) => ({
+            id: r.id, candidateNo: r.candidate_no, fullName: r.full_name, jobTitle: r.job_title ?? 'طلب عام', source: ar(SOURCE_AR, r.source),
+            createdAt: String(new Date(r.created_at).toISOString()).slice(0, 10), interviewDate: r.interview_date, score: r.score == null ? null : Number(r.score),
+            recommendation: r.recommendation ? ar(RECOMMENDATION_AR, r.recommendation) : null, decidedBy: r.decided_by_name, state: ar(CANDIDATE_STATUS_AR, r.status),
           }));
         },
       },

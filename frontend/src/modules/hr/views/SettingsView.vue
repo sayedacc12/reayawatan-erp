@@ -12,15 +12,16 @@ import ExpenseProfilesPane from '../components/ExpenseProfilesPane.vue';
 import PayrollConfigPane from '../components/PayrollConfigPane.vue';
 import RequestTypesPane from '../components/RequestTypesPane.vue';
 import SeparationConfigPane from '../components/SeparationConfigPane.vue';
+import RecruitmentConfigPane from '../components/RecruitmentConfigPane.vue';
 import { useToast } from '../../../stores/toast';
 import '../../../shared/module.css';
 import '../hr.css';
 import StarterSettings from '../../../components/StarterSettings.vue';
 
 const toast = useToast();
-type Tab = 'structure' | 'services' | 'allowances' | 'profiles' | 'accounting' | 'attendance' | 'development' | 'separation' | 'contracts' | 'documents' | 'permissions';
+type Tab = 'structure' | 'services' | 'allowances' | 'profiles' | 'accounting' | 'attendance' | 'development' | 'separation' | 'recruitment' | 'contracts' | 'documents' | 'permissions';
 const route = useRoute();
-const tab = ref<Tab>((['structure', 'services', 'allowances', 'profiles', 'accounting', 'attendance', 'development', 'separation', 'contracts', 'documents', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'structure') as Tab);
+const tab = ref<Tab>((['structure', 'services', 'allowances', 'profiles', 'accounting', 'attendance', 'development', 'separation', 'recruitment', 'contracts', 'documents', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'structure') as Tab);
 const levels = ref<string[]>([]);
 onMounted(async () => {
   levels.value = (await api<{ structureLevels: string[] }>('/hr/settings')).structureLevels;
@@ -53,6 +54,7 @@ function move(i: number, d: number) {
       <button :class="['hr-tab', { on: tab === 'attendance' }]" @click="tab = 'attendance'">الحضور وأجهزة البصمة</button>
       <button :class="['hr-tab', { on: tab === 'development' }]" @click="tab = 'development'">التطوير والتدريب</button>
       <button :class="['hr-tab', { on: tab === 'separation' }]" @click="tab = 'separation'">إخلاء الطرف ونهاية الخدمة</button>
+      <button :class="['hr-tab', { on: tab === 'recruitment' }]" @click="tab = 'recruitment'">المقابلة الشخصية والتعيين</button>
       <button :class="['hr-tab', { on: tab === 'contracts' }]" @click="tab = 'contracts'">نماذج العقود</button>
       <button :class="['hr-tab', { on: tab === 'documents' }]" @click="tab = 'documents'">أرشيف المستندات</button>
       <button :class="['hr-tab', { on: tab === 'permissions' }]" @click="tab = 'permissions'">الصلاحيات</button>
@@ -77,6 +79,7 @@ function move(i: number, d: number) {
     <DevConfigPane v-else-if="tab === 'development'" />
     <AttendanceSettingsPane v-else-if="tab === 'attendance'" />
     <SeparationConfigPane v-else-if="tab === 'separation'" />
+    <RecruitmentConfigPane v-else-if="tab === 'recruitment'" />
     <ContractTemplatesPane v-else-if="tab === 'contracts'" />
     <DocumentTypesPane v-else-if="tab === 'documents'" />
     <ModulePermissionsPane v-else module="hr" />

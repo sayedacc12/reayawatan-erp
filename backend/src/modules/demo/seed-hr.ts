@@ -16,6 +16,7 @@ import { PeopleService } from '../hr/people.service';
 import { PerformanceService } from '../hr/performance.service';
 import { RequestsService } from '../hr/requests.service';
 import { SeparationService } from '../hr/separation.service';
+import { RecruitmentService } from '../hr/recruitment.service';
 import { HrEmployee } from '../hr/entities/hr.entity';
 import { DemoTeam, daysAgo, daysAhead } from './demo-context';
 
@@ -40,6 +41,7 @@ export class HrSeed {
     private readonly separations: SeparationService,
     private readonly contracts: ContractsService,
     private readonly documents: DocumentsService,
+    private readonly recruitment: RecruitmentService,
   ) {}
 
   async run(team: DemoTeam) {
@@ -297,6 +299,7 @@ export class HrSeed {
     await this.seedSeparation(team, accountantE, accId);
     await this.seedContracts(team, ceoE);
     await this.seedDocuments(team);
+    await this.seedRecruitment(team, hrOfficer, { ceoE, programsE, hrE });
   }
 
   /**
@@ -329,6 +332,42 @@ export class HrSeed {
    * والسيرة الذاتية والشهادات لأغلب الموظفين، وشهادة صحة تنتهي بعد 12 يومًا وأخرى منتهية لتظهر التنبيهات،
    * وموظف بلا عقد موقع ليظهر تنبيه «مطلوب غير مرفوع». وصور شخصية ملونة لأوائل الموظفين.
    */
+  /**
+   * التوظيف والمقابلات: إعلان منشور في صفحة التوظيف، ومرشح اعتُمد تعيينه بعد المقابلة (بانتظار إنشاء ملفه)،
+   * ومرشح لم يُقبل بتوصية اللجنة، ومرشح جديد بانتظار الفرز. بمعايير التقييم الافتراضية دون إدخال يدوي.
+   */
+  private async seedRecruitment(team: DemoTeam, jobId: string, e: { ceoE: string; programsE: string; hrE: string }) {
+    const { admin } = team;
+    const r = this.recruitment;
+    const posting = await r.savePosting(admin, {
+      jobId, title: 'أخصائي موارد بشرية', summary: 'إدارة ملفات الموظفين والمتعاونين والتوظيف والمقابلات وفق لائحة الموارد البشرية',
+      requirements: 'بكالوريوس إدارة موارد بشرية أو ما يعادله، وخبرة سنتين على الأقل', engagement: 'staff', location: 'الرياض', closesOn: daysAhead(30), isPublished: true,
+    });
+    const codes = (await r.config(admin.organizationId)).criteria.map((c) => c.code);
+    const committee = [{ employeeId: e.ceoE, role: 'chair' as const }, { employeeId: e.programsE, role: 'member' as const }, { employeeId: e.hrE, role: 'member' as const }];
+    const checks = { qualifications: true, experience: true, noLegalBar: true, noRelative: true };
+    const run = async (fullName: string, email: string, source: 'platform' | 'referral', marks: number[], rec: 'accept' | 'reject', note: string) => {
+      const c = await r.createCandidate(admin, {
+        fullName, email, phone: '0550000000', education: 'بكالوريوس', specialization: 'إدارة الموارد البشرية', experienceYears: 3, jobId, engagement: 'staff', source,
+      });
+      const i = await r.schedule(admin, { candidateId: c.id, interviewDate: daysAgo(6), interviewTime: '10:00', mode: 'in_person', location: 'مقر الشركة', committee });
+      for (const [k, m] of i.committee.entries()) {
+        await r.evaluate(admin, i.id, {
+          memberKey: m.key, scores: Object.fromEntries(codes.map((code, n) => [code, Math.max(1, Math.min(5, marks[k] - (n % 3 === 2 ? 1 : 0)))])),
+          recommendation: rec, noConflict: true, strengths: rec === 'accept' ? 'خبرة عملية في التوظيف وملفات الموظفين' : null,
+        });
+      }
+      await r.recommend(admin, i.id, { recommendation: rec, note, checks: rec === 'accept' ? checks : { ...checks, experience: false } });
+      await r.decide(admin, i.id, { decision: rec, note: rec === 'accept' ? 'يعتمد التعيين وفق توصية اللجنة' : null });
+    };
+    await run('لمى عبدالرحمن الحربي', 'lama.hr@example.com', 'platform', [5, 4, 5], 'accept', 'أعلى نتيجة، والخبرة والمؤهل مناسبان للوظيفة');
+    await run('تركي سالم العنزي', 'turki.hr@example.com', 'referral', [3, 2, 3], 'reject', 'الخبرة العملية أقل من متطلبات الوظيفة');
+    await r.createCandidate(admin, {
+      fullName: 'أمل فهد السبيعي', email: 'amal.hr@example.com', education: 'ماجستير', experienceYears: 5, jobId, engagement: 'staff', source: 'platform',
+      note: `تقدمت على إعلان «${posting.title}» عبر منصة توظيف`,
+    });
+  }
+
   private async seedDocuments(team: DemoTeam) {
     const { admin } = team;
     const org = admin.organizationId;

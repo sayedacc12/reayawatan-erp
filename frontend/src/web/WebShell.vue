@@ -21,7 +21,8 @@ watch(() => route.fullPath, () => { open.value = false; });
 const section = computed(() => (route.path === '/' ? 'home' : route.path.split('/')[1]));
 const NAV = [
   { to: '/', k: 'home', l: 'الرئيسية' }, { to: '/about', k: 'about', l: 'من نحن' }, { to: '/services', k: 'services', l: 'خدماتنا' },
-  { to: '/assess', k: 'assess', l: 'قيّم جاهزيتك' }, { to: '/guides', k: 'guides', l: 'الأدلة المجانية' }, { to: '/contact', k: 'contact', l: 'تواصل معنا' },
+  { to: '/assess', k: 'assess', l: 'قيّم جاهزيتك' }, { to: '/guides', k: 'guides', l: 'الأدلة المجانية' }, { to: '/careers', k: 'careers', l: 'التوظيف' },
+  { to: '/contact', k: 'contact', l: 'تواصل معنا' },
 ];
 const contact = computed(() => C().contact ?? {});
 const about = computed(() => C().about ?? {});
@@ -70,6 +71,7 @@ const staffLink = computed(() => (loggedIn.value ? '/me' : '/login'));
           <div><h4>الشركة</h4><ul>
             <li><RouterLink to="/about">من نحن</RouterLink></li><li><RouterLink to="/services">خدماتنا</RouterLink></li>
             <li><RouterLink to="/guides">الأدلة المجانية</RouterLink></li><li><RouterLink to="/contact">طلب استشارة</RouterLink></li>
+            <li><RouterLink to="/careers">التوظيف</RouterLink></li>
             <li><RouterLink :to="staffLink">بوابة الموظفين</RouterLink></li>
           </ul></div>
           <div><h4>خدماتنا</h4><ul><li v-for="s in services()" :key="s.slug"><RouterLink :to="`/services/${s.slug}`">{{ s.title }}</RouterLink></li></ul></div>

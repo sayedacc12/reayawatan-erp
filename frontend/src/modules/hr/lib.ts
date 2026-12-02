@@ -8,6 +8,7 @@ export const P = {
   attendance: 'hr.attendance.manage', payroll: 'hr.payroll.manage', approvePayroll: 'hr.payroll.approve', payPayroll: 'hr.payroll.pay',
   development: 'hr.development.manage', approveDevelopment: 'hr.development.approve',
   requests: 'hr.requests.read', approveRequests: 'hr.requests.approve', separations: 'hr.separations.manage', approveSeparations: 'hr.separations.approve',
+  recruitment: 'hr.recruitment.manage', approveRecruitment: 'hr.recruitment.approve',
 } as const;
 
 export const sar = (n: number | null | undefined) => `${(n ?? 0).toLocaleString('ar-SA', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ر.س`;

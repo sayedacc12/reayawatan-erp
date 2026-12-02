@@ -27,6 +27,11 @@ export const hrRoutes: RouteRecordRaw[] = [
   { path: '/hr/separations', component: () => import('./views/SeparationsView.vue'), meta: { title: 'إخلاء الطرف ونهاية الخدمة', app: 'hr', anyPermission: [P.separations, P.approveSeparations, P.payPayroll] } },
   { path: '/hr/separations/:id', component: () => import('./views/SeparationView.vue'), props: true, meta: { title: 'ملف إنهاء الخدمة', app: 'hr' } },
   { path: '/hr/separations/:id/print', component: () => import('./views/SeparationPrint.vue'), props: true, meta: { title: 'إخلاء الطرف وبيان المستحقات', app: 'hr' } },
+  // التوظيف والمقابلات الشخصية (QP-HR-01)
+  { path: '/hr/recruitment', component: () => import('./views/RecruitmentView.vue'), meta: { title: 'التوظيف والمقابلات', app: 'hr', anyPermission: [P.recruitment, P.approveRecruitment] } },
+  { path: '/hr/recruitment/candidates/:id', component: () => import('./views/CandidateView.vue'), props: true, meta: { title: 'ملف المرشح', app: 'hr', anyPermission: [P.recruitment, P.approveRecruitment] } },
+  { path: '/hr/recruitment/interviews/:id', component: () => import('./views/InterviewView.vue'), props: true, meta: { title: 'المقابلة الشخصية', app: 'hr', anyPermission: [P.recruitment, P.approveRecruitment] } },
+  { path: '/hr/recruitment/interviews/:id/print', component: () => import('./views/InterviewPrint.vue'), props: true, meta: { title: 'نماذج المقابلة', app: 'hr', anyPermission: [P.recruitment, P.approveRecruitment] } },
   { path: '/hr/requests', component: () => import('./views/RequestsAdminView.vue'), meta: meta('طلبات الموظفين', P.requests) },
   { path: '/hr', component: () => import('./views/DashboardView.vue'), meta: meta('لوحة الموارد البشرية') },
   { path: '/hr/employees', component: () => import('./views/EmployeesView.vue'), meta: meta('الموظفون') },
