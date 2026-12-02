@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { ALLOW_TEMP_PASSWORD_KEY, ANY_PERMISSION_KEY, IS_PUBLIC_KEY, PERMISSIONS_KEY } from './decorators';
+import { ALLOW_TEMP_PASSWORD_KEY, ALLOW_TWO_FACTOR_SETUP_KEY, ANY_PERMISSION_KEY, IS_PUBLIC_KEY, PERMISSIONS_KEY } from './decorators';
 import { PermissionResolver } from './permission-resolver.service';
 
 /**
@@ -46,6 +46,9 @@ export class AuthGuard implements CanActivate {
     req.user = user;
     if (user.mustChangePassword && !this.reflector.getAllAndOverride<boolean>(ALLOW_TEMP_PASSWORD_KEY, targets)) {
       throw new ForbiddenException('غيّر كلمة المرور المؤقتة أولًا، ثم تابع عملك');
+    }
+    if (user.mustSetupTwoFactor && !this.reflector.getAllAndOverride<boolean>(ALLOW_TWO_FACTOR_SETUP_KEY, targets)) {
+      throw new ForbiddenException('الشركة تُلزمك بالتحقق بخطوتين. فعّله من صفحة «التحقق بخطوتين» ثم تابع عملك');
     }
 
     const required = this.reflector.getAllAndOverride<string[]>(PERMISSIONS_KEY, targets) ?? [];

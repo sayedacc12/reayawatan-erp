@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import AuthenticatorApps from '../components/AuthenticatorApps.vue';
 import BrandMark from '../components/BrandMark.vue';
 import ParticleField from '../components/ParticleField.vue';
 import { api } from '../api';
@@ -101,6 +102,7 @@ const challenge = ref<TwoFactorChallenge | null>(null);
 const code = ref('');
 const remember = ref(false);
 const useRecovery = ref(false);
+const showApps = ref(false);
 const resendNote = ref('');
 const codeInput = ref<HTMLInputElement | null>(null);
 function openChallenge(ch: TwoFactorChallenge) {
@@ -240,6 +242,11 @@ async function submit() {
                 ? `اكتب الرمز المرسل برسالة نصية إلى جوالك المنتهي بـ ${challenge.phoneHint ?? ''}`
                 : 'افتح تطبيق الرموز في جوالك (مثل Google Authenticator) واكتب الرمز الظاهر لحساب رعاية وطن' }}
             </p>
+            <template v-if="!useRecovery && challenge.method === 'totp'">
+              <button type="button" class="link-btn apps-link" @click="showApps = !showApps">{{ showApps ? 'إخفاء روابط التطبيق' : 'جوال جديد أو لا يوجد التطبيق؟ نزّل تطبيق الرموز' }}</button>
+              <AuthenticatorApps v-if="showApps" dark />
+              <p v-if="showApps" class="code-help small">بعد التنزيل على جوال جديد لن يظهر حساب رعاية وطن تلقائيًا: ادخل الآن برمز استعادة، ثم من صفحة «حسابي» ألغِ الطريقة الحالية وفعّلها على جوالك الجديد.</p>
+            </template>
             <p v-else class="code-help">اكتب أحد رموز الاستعادة التي حفظتها عند تفعيل التحقق بخطوتين. كل رمز يُستعمل مرة واحدة.</p>
             <p v-if="resendNote" class="hint" role="status">{{ resendNote }}</p>
             <label class="float">
@@ -328,6 +335,7 @@ async function submit() {
 .link-btn:hover { text-decoration: underline; }
 .code-help { margin: 0 0 14px; color: var(--ink-2); font-size: .92rem; line-height: 1.8; }
 .code-help.small { font-size: .84rem; margin-top: 10px; text-align: center; }
+.apps-link { margin: -6px auto 10px; font-size: .85rem; }
 .code-input { letter-spacing: .3em; font-size: 1.2rem; text-align: center; }
 .remember { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; color: var(--ink-2); font-size: .88rem; cursor: pointer; }
 .done { background: rgba(45, 212, 191, .12); border: 1px solid rgba(45, 212, 191, .4); color: #ccfbf1; padding: 12px 14px; border-radius: 12px; font-size: .93rem; line-height: 1.7; }

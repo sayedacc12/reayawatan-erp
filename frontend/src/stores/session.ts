@@ -48,6 +48,8 @@ export interface SessionUser {
   permissions: string[];
   /** دخل بكلمة مرور مؤقتة: يغيّرها قبل استخدام النظام */
   mustChangePassword?: boolean;
+  /** جمعيته ألزمته بالتحقق بخطوتين ولم يفعّله بعد */
+  mustSetupTwoFactor?: boolean;
 }
 export interface AppEntry {
   code: string;

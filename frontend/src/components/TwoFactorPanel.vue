@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { useToast } from '../stores/toast';
 import AuthActivity, { type AuthEvent, type TrustedDevice } from './AuthActivity.vue';
+import AuthenticatorApps from './AuthenticatorApps.vue';
 import PasswordInput from './PasswordInput.vue';
 
 /** التحقق بخطوتين لحساب المستخدم نفسه (اختياري): التفعيل، ورموز الاستعادة، والإلغاء، والأجهزة الموثوقة */
 interface Status {
   enabled: boolean;
+  required: boolean;
   method: 'totp' | 'sms' | null;
   phoneHint: string | null;
   enabledAt: string | null;
@@ -18,6 +20,9 @@ interface Status {
   events: AuthEvent[];
 }
 
+/** forced: صفحة التفعيل الإلزامي (يبدأ باختيار الطريقة، ويُعلم الصفحة عند انتهاء التفعيل) */
+const props = defineProps<{ forced?: boolean }>();
+const emit = defineEmits<{ enabled: [] }>();
 const toast = useToast();
 const status = ref<Status | null>(null);
 const loadError = ref('');
@@ -31,7 +36,8 @@ const method = ref<'totp' | 'sms'>('totp');
 const password = ref('');
 const phone = ref('');
 const code = ref('');
-const setupData = ref<{ secret?: string; qr?: string; phoneHint?: string } | null>(null);
+const emailCode = ref('');
+const setupData = ref<{ secret?: string; qr?: string; phoneHint?: string; emailHint?: string } | null>(null);
 const recoveryCodes = ref<string[]>([]);
 const savedCodes = ref(false);
 
@@ -43,13 +49,23 @@ async function load() {
     loadError.value = (e as Error).message;
   }
 }
-onMounted(load);
+onMounted(async () => {
+  await load();
+  if (props.forced && status.value && !status.value.enabled) step.value = 'choose';
+});
+
+function finishCodes() {
+  recoveryCodes.value = [];
+  reset();
+  if (props.forced) emit('enabled');
+}
 
 function reset(to: typeof step.value = 'idle') {
   step.value = to;
   error.value = '';
   password.value = '';
   code.value = '';
+  emailCode.value = '';
   setupData.value = null;
 }
 
@@ -69,13 +85,14 @@ async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
 async function startSetup() {
   if (!password.value) return (error.value = 'اكتب كلمة المرور الحالية للتأكيد');
   if (method.value === 'sms' && !phone.value.trim()) return (error.value = 'اكتب رقم الجوال');
-  const r = await run(() => api<{ secret?: string; qr?: string; phoneHint?: string }>('/auth/two-factor/setup', {
+  const r = await run(() => api<{ secret?: string; qr?: string; phoneHint?: string; emailHint?: string }>('/auth/two-factor/setup', {
     method: 'POST', json: { method: method.value, password: password.value, ...(method.value === 'sms' ? { phone: phone.value } : {}) },
   }));
   if (!r) return;
   setupData.value = r;
   password.value = '';
   code.value = '';
+  emailCode.value = '';
   step.value = 'verify';
 }
 
@@ -84,9 +101,15 @@ async function resendSetup() {
   if (r) toast.success(`أُرسل رمز جديد إلى ${r.phoneHint}`);
 }
 
+async function resendEmail() {
+  const r = await run(() => api<{ emailHint: string }>('/auth/two-factor/setup/email-resend', { method: 'POST' }));
+  if (r) toast.success(`أُرسل رمز جديد إلى ${r.emailHint}`);
+}
+
 async function confirmSetup() {
+  if (!/^\s*[\d٠-٩]{6}\s*$/.test(emailCode.value)) return (error.value = 'اكتب الرمز المرسل إلى بريدك (6 أرقام)');
   if (!/^\s*[\d٠-٩]{6}\s*$/.test(code.value)) return (error.value = 'اكتب الرمز المكوّن من 6 أرقام');
-  const r = await run(() => api<{ recoveryCodes: string[] }>('/auth/two-factor/enable', { method: 'POST', json: { code: code.value } }));
+  const r = await run(() => api<{ recoveryCodes: string[] }>('/auth/two-factor/enable', { method: 'POST', json: { code: code.value, emailCode: emailCode.value } }));
   if (!r) return;
   recoveryCodes.value = r.recoveryCodes;
   savedCodes.value = false;
@@ -116,8 +139,14 @@ async function disable() {
   if (!code.value.trim()) return (error.value = 'اكتب الرمز من جوالك أو رمز استعادة');
   const r = await run(() => api<{ ok: boolean }>('/auth/two-factor/disable', { method: 'POST', json: { password: password.value, code: code.value } }));
   if (!r) return;
-  toast.success('أُلغي التحقق بخطوتين. يكفي الآن كلمة المرور للدخول');
+  const wasRequired = status.value?.required;
+  toast.success(wasRequired ? 'أُلغيت الطريقة السابقة. فعّل الطريقة الجديدة الآن' : 'أُلغي التحقق بخطوتين. يكفي الآن كلمة المرور للدخول');
   reset();
+  if (wasRequired) {
+    // الإلزام قائم: ينتقل لصفحة التفعيل الإلزامي
+    window.location.assign('/two-factor-setup');
+    return;
+  }
   await load();
 }
 
@@ -194,14 +223,15 @@ function downloadCodes() {
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="startSetup">{{ busy ? 'جارٍ…' : 'متابعة' }}</button>
-          <button type="button" class="btn" @click="reset()">إلغاء</button>
+          <button v-if="!forced" type="button" class="btn" @click="reset()">إلغاء</button>
         </div>
       </template>
 
       <template v-if="step === 'verify' && setupData">
         <template v-if="method === 'totp'">
+          <AuthenticatorApps />
           <ol class="steps">
-            <li>ثبّت تطبيق رموز على جوالك إن لم يكن عندك (مثل Google Authenticator).</li>
+            <li>ثبّت تطبيق رموز على جوالك إن لم يكن عندك (من الرموز أعلاه).</li>
             <li>في التطبيق اختر «إضافة حساب» ثم «مسح رمز QR»، وامسح الرمز التالي.</li>
             <li>اكتب الرمز المكوّن من 6 أرقام الظاهر في التطبيق.</li>
           </ol>
@@ -215,13 +245,18 @@ function downloadCodes() {
         </template>
         <p v-else class="muted">أرسلنا رمزًا برسالة نصية إلى {{ setupData.phoneHint }}. اكتبه هنا. صالح 5 دقائق.</p>
         <div class="field">
-          <label>الرمز</label>
+          <label>{{ method === 'totp' ? 'الرمز الظاهر في التطبيق' : 'رمز الرسالة النصية' }}</label>
           <input v-model="code" class="input code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" @keyup.enter="confirmSetup" />
+        </div>
+        <div class="field">
+          <label>الرمز المرسل إلى بريدك {{ setupData.emailHint ? `(${setupData.emailHint})` : '' }}</label>
+          <input v-model="emailCode" class="input code" dir="ltr" inputmode="numeric" autocomplete="off" maxlength="6" @keyup.enter="confirmSetup" />
+          <small class="muted">للتأكد أنك صاحب الحساب. صالح 15 دقيقة. لم يصل؟ افحص مجلد الرسائل غير المرغوب فيها، أو <a href="#" @click.prevent="resendEmail">أرسل رمزًا جديدًا</a>.</small>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" :disabled="busy" @click="confirmSetup">{{ busy ? 'جارٍ…' : 'تأكيد وتفعيل' }}</button>
           <button v-if="method === 'sms'" type="button" class="btn" :disabled="busy" @click="resendSetup">إرسال رمز جديد</button>
-          <button type="button" class="btn" @click="reset()">إلغاء</button>
+          <button type="button" class="btn" @click="reset(forced ? 'choose' : 'idle')">{{ forced ? 'رجوع' : 'إلغاء' }}</button>
         </div>
       </template>
 
@@ -236,7 +271,7 @@ function downloadCodes() {
           <button type="button" class="btn" @click="downloadCodes">تنزيل ملف</button>
         </div>
         <label class="ack"><input v-model="savedCodes" type="checkbox" /> حفظت الرموز في مكان آمن</label>
-        <button type="button" class="btn btn-primary" :disabled="!savedCodes" @click="recoveryCodes = []; reset()">تم</button>
+        <button type="button" class="btn btn-primary" :disabled="!savedCodes" @click="finishCodes">{{ forced ? 'تم، تابع إلى النظام' : 'تم' }}</button>
       </template>
 
       <!-- مفعّل -->
@@ -247,8 +282,9 @@ function downloadCodes() {
         </p>
         <div class="modal-actions">
           <button type="button" class="btn" @click="reset('regenerate')">رموز استعادة جديدة</button>
-          <button type="button" class="btn btn-danger" @click="reset('disable')">إلغاء التحقق بخطوتين</button>
+          <button type="button" class="btn btn-danger" @click="reset('disable')">{{ status.required ? 'تغيير الجوال أو الطريقة' : 'إلغاء التحقق بخطوتين' }}</button>
         </div>
+        <p v-if="status.required" class="muted small-note">الشركة تُلزم حسابك بالتحقق بخطوتين. يمكنك تغيير الجوال أو الطريقة، وسيُطلب منك التفعيل من جديد فورًا.</p>
       </template>
 
       <template v-if="step === 'regenerate'">
@@ -264,7 +300,7 @@ function downloadCodes() {
       </template>
 
       <template v-if="step === 'disable'">
-        <p class="muted">بعد الإلغاء يكفي كلمة المرور للدخول، وتُلغى كل أجهزتك الموثوقة.</p>
+        <p class="muted">{{ status.required ? 'بعد التأكيد تُلغى الطريقة الحالية وكل أجهزتك الموثوقة، ثم تفعّل الطريقة الجديدة مباشرة.' : 'بعد الإلغاء يكفي كلمة المرور للدخول، وتُلغى كل أجهزتك الموثوقة.' }}</p>
         <div class="field">
           <label>كلمة المرور الحالية</label>
           <PasswordInput v-model="password" autocomplete="current-password" />
@@ -280,7 +316,7 @@ function downloadCodes() {
         </div>
       </template>
 
-      <AuthActivity :devices="status.devices" :events="status.events" :busy-id="busyDevice" @revoke="revoke" />
+      <AuthActivity v-if="!forced" :devices="status.devices" :events="status.events" :busy-id="busyDevice" @revoke="revoke" />
     </template>
   </div>
 </template>
@@ -304,4 +340,5 @@ function downloadCodes() {
 .codes code { font-size: 1.02rem; letter-spacing: .05em; }
 .ack { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
 .low { color: var(--danger); font-weight: 600; }
+.small-note { font-size: .88rem; margin-top: 8px; }
 </style>

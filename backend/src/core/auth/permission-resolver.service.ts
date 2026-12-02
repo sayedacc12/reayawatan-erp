@@ -55,9 +55,21 @@ export class PermissionResolver {
       isPlatformAdmin: user.isPlatformAdmin,
       permissions: codes.sort(),
       mustChangePassword: user.mustChangePassword,
+      mustSetupTwoFactor: user.isPlatformAdmin ? false : await this.mustSetupTwoFactor(user.id, user.organizationId!),
       sessionsValidAfter: user.sessionsValidAfter,
       allowedScreens: user.isPlatformAdmin ? null : user.organization!.allowedScreens,
     };
+  }
+
+  /** ألزمته جمعيته (الكل أو هو بعينه) بالتحقق بخطوتين ولم يفعّله بعد */
+  private async mustSetupTwoFactor(userId: string, org: string) {
+    const [r]: { must: boolean }[] = await this.users.manager.query(
+      `SELECT (EXISTS (SELECT 1 FROM org_two_factor_policy p WHERE p.organization_id = $2 AND p.require_all)
+               OR EXISTS (SELECT 1 FROM user_two_factor_required q WHERE q.user_id = $1 AND q.organization_id = $2))
+              AND NOT EXISTS (SELECT 1 FROM user_two_factor t WHERE t.user_id = $1 AND t.enabled_at IS NOT NULL) AS must`,
+      [userId, org],
+    );
+    return !!r?.must;
   }
 
   /** أدوار التكليفات السارية اليوم (تسقط تلقائيًا بعد تاريخ نهايتها) */

@@ -105,6 +105,19 @@ export class TwoFactorCodeDto {
   code!: string;
 }
 
+/** تأكيد التفعيل: رمز التطبيق أو الرسالة، ورمز البريد */
+export class TwoFactorEnableDto {
+  @IsString({ message: 'اكتب الرمز' })
+  @MinLength(1, { message: 'اكتب الرمز' })
+  @MaxLength(20)
+  code!: string;
+
+  @IsString({ message: 'اكتب الرمز المرسل إلى بريدك' })
+  @MinLength(1, { message: 'اكتب الرمز المرسل إلى بريدك' })
+  @MaxLength(20)
+  emailCode!: string;
+}
+
 export class TwoFactorDisableDto {
   @IsString()
   @MinLength(1, { message: 'كلمة المرور مطلوبة' })

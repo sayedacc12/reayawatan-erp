@@ -27,7 +27,48 @@ const filtered = computed(() => {
 // ---- التحقق بخطوتين والأجهزة الموثوقة وسجل الدخول لموظف ----
 interface SecurityView {
   enabled: boolean; method: 'totp' | 'sms' | null; phoneHint: string | null; enabledAt: string | null; lockedUntil: string | null;
+  required: boolean; requiredIndividually: boolean; requireAll: boolean;
   devices: TrustedDevice[]; events: AuthEvent[];
+}
+// إلزام التحقق بخطوتين: لكل مستخدمي الشركة (مدير النظام فقط) أو لمستخدم بعينه
+const policy = ref<{ requireAll: boolean; updatedByName: string | null; updatedAt: string | null; mailReady?: boolean } | null>(null);
+const policyBusy = ref(false);
+async function loadPolicy() {
+  if (!canManage.value) return;
+  policy.value = await api<{ requireAll: boolean; updatedByName: string | null; updatedAt: string | null; mailReady?: boolean }>('/users/two-factor-policy').catch(() => null);
+}
+async function setRequireAll(requireAll: boolean) {
+  const msg = requireAll
+    ? 'إلزام كل مستخدمي الشركة بالتحقق بخطوتين؟ من لم يفعّله سيُطلب منه تفعيله عند دخوله القادم قبل أي عمل، وأنت منهم إن لم تكن فعّلته.'
+    : 'إلغاء إلزام الجميع؟ يبقى التحقق مفعّلًا لمن فعّله، ويبقى إلزام من ألزمتهم بأسمائهم.';
+  if (!window.confirm(msg)) return;
+  policyBusy.value = true;
+  try {
+    policy.value = await api('/users/two-factor-policy', { method: 'PUT', json: { requireAll } });
+    toast.success(requireAll ? 'أُلزم كل المستخدمين بالتحقق بخطوتين' : 'أُلغي إلزام الجميع');
+    await load();
+    await session.refresh();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    policyBusy.value = false;
+  }
+}
+async function setUserRequired(required: boolean) {
+  const u = secFor.value;
+  if (!u) return;
+  secBusy.value = true;
+  try {
+    await api(`/users/${u.id}/two-factor/required`, { method: 'PUT', json: { required } });
+    toast.success(required ? `أُلزم ${u.fullName} بالتحقق بخطوتين` : `أُلغي إلزام ${u.fullName}`);
+    await openSecurity(u);
+    await load();
+    if (u.id === session.user?.id) await session.refresh();
+  } catch (e) {
+    secError.value = (e as Error).message;
+  } finally {
+    secBusy.value = false;
+  }
 }
 const secFor = ref<UserRow | null>(null);
 const sec = ref<SecurityView | null>(null);
@@ -191,7 +232,10 @@ async function load() {
     loadError.value = (e as Error).message;
   }
 }
-onMounted(load);
+onMounted(() => {
+  load();
+  loadPolicy();
+});
 
 // ---- نموذج الإضافة/التعديل ----
 const editing = ref<UserRow | null>(null);
@@ -266,6 +310,22 @@ function formatDate(d: string | null) {
       </div>
     </div>
     <div v-if="loadError" class="alert alert-error">{{ loadError }}</div>
+    <section v-if="canManage && policy" class="card tf-policy">
+      <div>
+        <strong>🔐 التحقق بخطوتين</strong>
+        <p class="muted small">
+          {{ policy.requireAll ? 'كل مستخدمي الشركة مُلزَمون به.' : 'اختياري لكل مستخدم (الافتراضي)، ويمكنك إلزام مستخدمين بأعيانهم من زر «الدخول والأجهزة».' }}
+          <span v-if="policy.updatedByName"> · آخر تغيير: {{ policy.updatedByName }}</span>
+        </p>
+        <p v-if="policy.mailReady === false" class="small tf-warn">
+          ⚠️ إرسال البريد غير مضبوط في المنصة الآن، والتفعيل يحتاج رمزًا يصل إلى البريد. لا تُلزم أحدًا حتى تضبطه إدارة المنصة.
+        </p>
+      </div>
+      <label v-if="session.user?.isSuperadmin" class="tf-switch">
+        <input type="checkbox" :checked="policy.requireAll" :disabled="policyBusy" @change="setRequireAll(($event.target as HTMLInputElement).checked)" />
+        إلزام كل المستخدمين
+      </label>
+    </section>
     <section v-if="canManage && resets.pending.length" class="card pr-box">
       <h2>طلبات نسيت كلمة المرور ({{ resets.pending.length }})</h2>
       <p class="muted">تأكد أن الطلب من صاحب الحساب نفسه (اتصال أو حضور)، ثم أصدر له كلمة مرور مؤقتة وسلّمها له.</p>
@@ -305,6 +365,7 @@ function formatDate(d: string | null) {
             </td>
             <td>
               <span :class="['badge', u.isActive ? 'badge-success' : 'badge-muted']">{{ u.isActive ? 'نشط' : 'موقوف' }}</span>
+              <span v-if="u.twoFactorRequired && !u.twoFactor" class="badge" title="مُلزَم بالتحقق بخطوتين، وسيُطلب منه التفعيل عند دخوله القادم">🔐 بانتظار التفعيل</span>
               <span v-if="u.twoFactor" class="badge badge-primary" :title="u.twoFactor === 'totp' ? 'التحقق بخطوتين: تطبيق الرموز' : 'التحقق بخطوتين: رسالة نصية'">🔐 بخطوتين</span>
             </td>
             <td class="muted">{{ formatDate(u.lastLoginAt) }}</td>
@@ -359,6 +420,14 @@ function formatDate(d: string | null) {
             <span v-else class="muted">غير مفعّل (اختياري، يفعّله المستخدم من صفحة «حسابي»)</span>
             <br v-if="sec.lockedUntil" /><span v-if="sec.lockedUntil" class="field-error">موقوف مؤقتًا بعد محاولات رمز خاطئة حتى {{ formatDate(sec.lockedUntil) }}</span>
           </p>
+          <label v-if="!secFor.isSuperadmin || session.user?.isSuperadmin" class="tf-switch" style="margin-bottom: 10px">
+            <input
+              type="checkbox" :checked="sec.requiredIndividually" :disabled="secBusy || (secFor.id === session.user?.id && sec.requiredIndividually && !session.user?.isSuperadmin)"
+              @change="setUserRequired(($event.target as HTMLInputElement).checked)"
+            />
+            إلزام {{ secFor.id === session.user?.id ? 'نفسي' : 'هذا المستخدم' }} بالتحقق بخطوتين
+            <small v-if="sec.requireAll" class="muted">(كل المستخدمين مُلزَمون حاليًا من إعداد الشركة)</small>
+          </label>
           <button v-if="canResetSec && (sec.enabled || sec.devices.length)" type="button" class="btn btn-danger" :disabled="secBusy" @click="resetTwoFactor">
             فقد جواله: إلغاء التحقق بخطوتين وأجهزته
           </button>
@@ -478,5 +547,9 @@ function formatDate(d: string | null) {
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .send-temp { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .roles-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.tf-policy { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 18px; margin-bottom: 14px; }
+.tf-policy p { margin: 4px 0 0; }
+.tf-warn { color: #b45309; }
+.tf-switch { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
 .sec-modal { max-width: 820px; width: 100%; max-height: 88vh; overflow-y: auto; }
 </style>

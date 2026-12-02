@@ -8,7 +8,10 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import * as QRCode from 'qrcode';
 import { DataSource, In, IsNull, MoreThan } from 'typeorm';
 import { toLatinDigits } from '../contact-validation';
-import { User } from '../entities';
+import { Organization, User } from '../entities';
+import { maskEmail } from '../mail/mail-settings';
+import { templates } from '../mail/mail-templates';
+import { MailService } from '../mail/mail.service';
 import { maskPhone, toIntlPhone } from '../messaging/messaging-providers';
 import { MessagingService } from '../messaging/messaging.service';
 import { AuthUser } from './decorators';
@@ -16,7 +19,9 @@ import { jwtOptionsFor } from './token-keys';
 
 const challengeOptions = jwtOptionsFor('mfa');
 import { newTotpSecret, otpauthUrl, verifyTotp } from './totp';
-import { AuthEventAction, TwoFactorMethod, UserAuthEvent, UserTrustedDevice, UserTwoFactor } from './two-factor.entity';
+import {
+  AuthEventAction, OrgTwoFactorPolicy, TwoFactorMethod, UserAuthEvent, UserTrustedDevice, UserTwoFactor, UserTwoFactorRequired,
+} from './two-factor.entity';
 
 /** معلومات الجهاز الذي جاء منه الطلب (للسجل وقائمة الأجهزة) */
 export interface ClientInfo { ip?: string | null; userAgent?: string | null }
@@ -35,6 +40,9 @@ const CHALLENGE_MINUTES = 10;
 const SMS_CODE_MINUTES = 5;
 const SMS_RESEND_SECONDS = 60;
 const SMS_PER_HOUR = 5;
+const EMAIL_CODE_MINUTES = 15;
+const EMAIL_RESEND_SECONDS = 60;
+const EMAIL_PER_HOUR = 5;
 const MAX_FAILURES = 5;
 const LOCK_MINUTES = 15;
 const RECOVERY_COUNT = 10;
@@ -109,6 +117,7 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly messaging: MessagingService,
+    private readonly mail: MailService,
   ) {}
 
   /** سجل الدخول يحفظ عناوين IP (بيانات شخصية): يُحذف ما مضى عليه أكثر من 180 يومًا، مرة كل يوم */
@@ -222,7 +231,7 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
   // ---------------- الرموز ----------------
 
   /** يتحقق من الرمز (تطبيق أو رسالة أو رمز استعادة) مع قفل مؤقت بعد خمس محاولات خاطئة */
-  private async checkCode(tf: UserTwoFactor, raw: string, client: ClientInfo, pending = false): Promise<'code' | 'recovery'> {
+  private async checkCode(tf: UserTwoFactor, raw: string, client: ClientInfo, pending = false, emailRaw?: string): Promise<'code' | 'recovery'> {
     // تُحجز المحاولة قبل فحص الرمز (ذرّيًا)، فلا تتجاوز الطلبات المتزامنة حد المحاولات الخمس
     const claimed = rowsOf<{ failed_attempts: number }>(await this.db.query(
       `UPDATE user_two_factor SET failed_attempts = failed_attempts + 1, updated_at = now()
@@ -236,13 +245,19 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     const attempt = claimed[0].failed_attempts;
     const code = normalizeCode(raw);
     let ok: 'code' | 'recovery' | null = null;
-    if (/^\d{6}$/.test(code)) {
+    // التفعيل يشترط رمز البريد أيضًا، ويُفحص أولًا حتى لا يُستهلك رمز التطبيق بلا فائدة
+    const emailOk = emailRaw === undefined || await this.consumeEmailCode(tf.userId, normalizeCode(emailRaw));
+    if (!emailOk) {
+      ok = null;
+    } else if (/^\d{6}$/.test(code)) {
       ok = (tf.method === 'totp' ? await this.checkTotp(tf.userId, code) : await this.checkSms(tf.userId, code)) ? 'code' : null;
     } else if (!pending && /^[A-Z0-9]{10}$/.test(code)) {
       ok = (await this.useRecovery(tf.userId, `${code.slice(0, 5)}-${code.slice(5)}`)) ? 'recovery' : null;
     }
     if (!ok) {
       if (attempt >= MAX_FAILURES) {
+        // القفل يُبطل رمز البريد أيضًا، فلا يُكمَل تخمينه بعد انتهاء القفل
+        await this.db.query(`UPDATE user_two_factor SET email_code_hash = NULL, email_code_expires_at = NULL WHERE user_id = $1`, [tf.userId]);
         await this.rows.update({ userId: tf.userId }, { failedAttempts: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) });
         await this.log(tf.userId, 'two_factor_locked', { client, detail: `${MAX_FAILURES} محاولات خاطئة` });
       } else {
@@ -304,6 +319,74 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     const codes = Array.from({ length: RECOVERY_COUNT }, newRecoveryCode);
     await this.db.query(`UPDATE user_two_factor SET recovery_codes = $2::jsonb WHERE user_id = $1`, [userId, JSON.stringify(codes.map((c) => keyedHash(`rc:${userId}:${c}`)))]);
     return codes;
+  }
+
+  /** يستهلك رمز البريد ذرّيًا (مرة واحدة)؛ يُستدعى بعد حجز المحاولة */
+  private async consumeEmailCode(userId: string, code: string) {
+    if (!/^\d{6}$/.test(code)) return false;
+    const res = await this.db.query(
+      `UPDATE user_two_factor SET email_code_hash = NULL, email_code_expires_at = NULL
+        WHERE user_id = $1 AND email_code_hash = $2 AND email_code_expires_at > now() RETURNING user_id`,
+      [userId, keyedHash(`email:${userId}:${code}`)],
+    );
+    return rowsOf(res).length > 0;
+  }
+
+  /** اسم الجهة التي يظهر بها الحساب في رسائل البريد */
+  private async placeOf(organizationId: string | null) {
+    if (!organizationId) return 'نظام رعاية وطن';
+    const org = await this.db.getRepository(Organization).findOne({ where: { id: organizationId }, select: { id: true, name: true } });
+    return org?.name ?? 'رعاية وطن';
+  }
+
+  /**
+   * يرسل رمز التفعيل إلى بريد صاحب الحساب. لا يكتمل أي تفعيل بدونه، فلا تكفي كلمة المرور وحدها
+   * لربط جوال آخر بالحساب. دقيقة على الأقل بين رسالتين. يعيد سبب التعذر أو null.
+   */
+  private async sendEmailCode(userId: string, manual: boolean): Promise<string | null> {
+    const user = await this.db.getRepository(User).findOne({ where: { id: userId }, select: { id: true, email: true, fullName: true, organizationId: true } });
+    if (!user?.email) return 'لا يوجد بريد مسجل لحسابك. اطلب من مسؤول الحسابات إضافة بريدك ثم فعّل التحقق';
+    if (!(await this.mail.ready())) {
+      return 'لا يمكن تفعيل التحقق بخطوتين الآن لأن إرسال البريد غير مضبوط في المنصة. تواصل مع إدارة المنصة';
+    }
+    // حد بالساعة من صندوق الصادر نفسه، فلا تُصفّره إعادة بدء التفعيل
+    const [{ n }] = await this.db.query(
+      `SELECT count(*)::int AS n FROM mail_outbox WHERE kind = 'two_factor_code' AND to_email = $1 AND created_at > now() - interval '1 hour'`,
+      [user.email.trim().toLowerCase()],
+    );
+    if (n >= EMAIL_PER_HOUR) return 'وصلت إلى حد رسائل التفعيل في الساعة. حاول بعد ساعة';
+    const claimed = rowsOf(await this.db.query(
+      `UPDATE user_two_factor SET email_sent_at = now()
+        WHERE user_id = $1 AND (email_sent_at IS NULL OR email_sent_at < now() - make_interval(secs => $2)) RETURNING user_id`,
+      [userId, EMAIL_RESEND_SECONDS],
+    ));
+    if (!claimed.length) return manual ? 'انتظر دقيقة قبل طلب رمز جديد' : null;
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await this.db.query(
+      `UPDATE user_two_factor SET email_code_hash = $2, email_code_expires_at = $3 WHERE user_id = $1`,
+      [userId, keyedHash(`email:${userId}:${code}`), new Date(Date.now() + EMAIL_CODE_MINUTES * 60_000)],
+    );
+    const t = templates.twoFactorEmailCode({ place: await this.placeOf(user.organizationId), name: user.fullName, code, minutes: EMAIL_CODE_MINUTES });
+    const sent = await this.mail.queue({
+      to: user.email, kind: 'two_factor_code', organizationId: user.organizationId ?? null, sensitive: true, createdBy: user.fullName, ...t,
+    }).then(([to]) => to).catch(() => null);
+    return sent ? null : 'تعذر إرسال الرمز إلى بريدك. تأكد من بريدك المسجل أو تواصل مع مسؤول الحسابات';
+  }
+
+  /** تنبيه صاحب الحساب بالبريد بعد كل تفعيل أو إلغاء (لا يعطل العملية إن تعذر) */
+  private async notify(userId: string, what: 'enabled' | 'disabled' | 'reset', client: ClientInfo | null, by?: string | null) {
+    try {
+      const user = await this.db.getRepository(User).findOne({ where: { id: userId }, select: { id: true, email: true, fullName: true, organizationId: true } });
+      if (!user?.email) return;
+      const when = new Intl.DateTimeFormat('ar-SA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh' }).format(new Date());
+      const t = templates.twoFactorNotice({
+        place: await this.placeOf(user.organizationId), name: user.fullName, what, when, by: by ?? null,
+        device: client ? deviceLabel(client.userAgent) : null,
+      });
+      await this.mail.queue({ to: user.email, kind: 'two_factor_notice', organizationId: user.organizationId ?? null, createdBy: by ?? user.fullName, ...t });
+    } catch (e) {
+      this.logger.warn(`2FA notice ${what} not queued: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -398,6 +481,7 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     const smsProblem = user.organizationId ? await this.messaging.smsProblem(user.organizationId) : 'الرسائل النصية متاحة لموظفي الجمعيات فقط';
     return {
       enabled,
+      required: user.organizationId ? await this.requiredFor(user.id, user.organizationId) : false,
       method: enabled ? tf!.method : null,
       phoneHint: enabled && tf!.phone ? maskPhone(tf!.phone) : null,
       enabledAt: tf?.enabledAt ?? null,
@@ -414,13 +498,32 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     await this.checkPassword(user.id, dto.password);
     const existing = await this.rows.findOne({ where: { userId: user.id } });
     if (existing?.enabledAt) throw new BadRequestException('التحقق بخطوتين مفعّل. ألغِه أولًا إن أردت تغيير الطريقة');
+    if (existing?.lockedUntil && existing.lockedUntil.getTime() > Date.now()) {
+      throw new ForbiddenException('أُوقف إدخال الرمز مؤقتًا بعد محاولات خاطئة متكررة. حاول بعد 15 دقيقة');
+    }
+    // إعادة بدء التفعيل لا تُصفّر عدد المحاولات الخاطئة ولا مهلة إرسال البريد
+    // ويبقى رمز البريد السابق صالحًا حتى ينتهي، فلا يحتاج من أعاد البدء رمزًا جديدًا قبل مرور دقيقة
+    const [prev] = existing
+      ? await this.db.query(`SELECT email_code_hash, email_code_expires_at FROM user_two_factor WHERE user_id = $1`, [user.id])
+      : [];
+    const carry = existing
+      ? {
+        failedAttempts: existing.failedAttempts, emailSentAt: existing.emailSentAt,
+        emailCodeHash: prev?.email_code_hash ?? null, emailCodeExpiresAt: prev?.email_code_expires_at ?? null,
+      }
+      : {};
     if (existing) await this.rows.delete({ userId: user.id });
 
     if (dto.method === 'totp') {
       const secret = newTotpSecret();
-      await this.rows.insert({ userId: user.id, method: 'totp', totpSecret: seal(secret, user.id) });
+      await this.rows.insert({ userId: user.id, method: 'totp', totpSecret: seal(secret, user.id), ...carry });
+      const emailProblem = await this.sendEmailCode(user.id, false);
+      if (emailProblem) {
+        await this.rows.delete({ userId: user.id });
+        throw new BadRequestException(emailProblem);
+      }
       const url = otpauthUrl(secret, user.username ?? user.email, user.organizationName ? `Sanabel ${user.organizationSlug ?? ''}`.trim() : 'Sanabel');
-      return { method: 'totp' as const, secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }) };
+      return { method: 'totp' as const, secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }), emailHint: maskEmail(user.email) };
     }
 
     if (!user.organizationId) throw new BadRequestException('الرسائل النصية متاحة لموظفي الجمعيات فقط. استخدم تطبيق الرموز');
@@ -428,11 +531,16 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     if (problem) throw new BadRequestException(`لا يمكن استخدام الرسائل النصية الآن: ${problem}. اطلب من مدير النظام ضبطها، أو استخدم تطبيق الرموز`);
     const phone = toIntlPhone(dto.phone);
     if (!phone || !phone.startsWith('966')) throw new BadRequestException('اكتب رقم جوال سعودي صحيح يبدأ بـ 05');
-    await this.rows.insert({ userId: user.id, method: 'sms', phone });
+    await this.rows.insert({ userId: user.id, method: 'sms', phone, ...carry });
+    const emailProblem = await this.sendEmailCode(user.id, false);
+    if (emailProblem) {
+      await this.rows.delete({ userId: user.id });
+      throw new BadRequestException(emailProblem);
+    }
     const tf = await this.rows.findOneOrFail({ where: { userId: user.id } });
     const sendProblem = await this.sendSmsCode(tf, user.organizationId, true);
     if (sendProblem) throw new BadRequestException(sendProblem);
-    return { method: 'sms' as const, phoneHint: maskPhone(phone) };
+    return { method: 'sms' as const, phoneHint: maskPhone(phone), emailHint: maskEmail(user.email) };
   }
 
   /** إعادة إرسال رمز التفعيل بالرسالة النصية */
@@ -444,21 +552,32 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     return { phoneHint: tf.phone ? maskPhone(tf.phone) : null };
   }
 
-  /** تأكيد التفعيل بأول رمز صحيح، ويعيد رموز الاستعادة مرة واحدة */
-  async enable(user: AuthUser, code: string, client: ClientInfo) {
+  /** إعادة إرسال رمز التفعيل إلى البريد */
+  async resendSetupEmail(user: AuthUser) {
+    const tf = await this.rows.findOne({ where: { userId: user.id } });
+    if (!tf || tf.enabledAt) throw new BadRequestException('ابدأ التفعيل من جديد');
+    const problem = await this.sendEmailCode(user.id, true);
+    if (problem) throw new BadRequestException(problem);
+    return { emailHint: maskEmail(user.email) };
+  }
+
+  /** تأكيد التفعيل بأول رمز صحيح مع رمز البريد، ويعيد رموز الاستعادة مرة واحدة */
+  async enable(user: AuthUser, code: string, emailCode: string, client: ClientInfo) {
     const tf = await this.rows.findOne({ where: { userId: user.id } });
     if (!tf) throw new BadRequestException('ابدأ التفعيل أولًا');
     if (tf.enabledAt) throw new BadRequestException('التحقق بخطوتين مفعّل بالفعل');
-    await this.checkCode(tf, code, client, true);
+    await this.checkCode(tf, code, client, true, emailCode);
     await this.rows.update({ userId: user.id }, { enabledAt: new Date() });
     const recoveryCodes = await this.newRecoveryCodes(user.id);
     await this.log(user.id, 'two_factor_enabled', { client, detail: tf.method === 'totp' ? 'تطبيق الرموز' : 'رسالة نصية', by: { id: user.id, name: user.fullName } });
+    await this.notify(user.id, 'enabled', client);
     return { recoveryCodes };
   }
 
   /** إلغاء التحقق من صاحب الحساب: بكلمة المرور ورمز حالي أو رمز استعادة */
   async disable(user: AuthUser, password: string, code: string, client: ClientInfo) {
     await this.checkPassword(user.id, password);
+    // من ألزمته جمعيته يستطيع الإلغاء لتغيير جواله أو طريقته، لكن الحارس يطلب منه التفعيل من جديد قبل أي عمل
     const tf = await this.enabledFor(user.id);
     if (!tf) {
       await this.rows.delete({ userId: user.id });
@@ -468,6 +587,7 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     await this.rows.delete({ userId: user.id });
     await this.revokeAllDevices(user.id, user.fullName);
     await this.log(user.id, 'two_factor_disabled', { client, by: { id: user.id, name: user.fullName } });
+    await this.notify(user.id, 'disabled', client);
     return { ok: true };
   }
 
@@ -517,12 +637,89 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
     await this.rows.delete({ userId });
     await this.revokeAllDevices(userId, by.name);
     await this.log(userId, 'two_factor_reset', { by, client, detail: had?.enabledAt ? null : 'لم يكن مفعّلًا' });
+    if (had?.enabledAt) await this.notify(userId, 'reset', null, by.name);
     return { ok: true };
   }
 
   async adminRevokeDevice(userId: string, deviceId: string, by: { id: string; name: string }, client: ClientInfo) {
     await this.revokeDevice(userId, deviceId, by, client);
     return { ok: true };
+  }
+
+  // ---------------- الإلزام (مدير الجمعية) ----------------
+
+  /** هل ألزمت الجمعية هذا المستخدم (الكل أو هو بعينه)؟ */
+  async requiredFor(userId: string, org: string) {
+    const [p, u] = await Promise.all([
+      this.db.getRepository(OrgTwoFactorPolicy).findOne({ where: { organizationId: org } }),
+      this.db.getRepository(UserTwoFactorRequired).exists({ where: { userId, organizationId: org } }),
+    ]);
+    return !!p?.requireAll || u;
+  }
+
+  /** سياسة الجمعية: إلزام الكل، ومن أُلزم بعينه */
+  async policy(org: string) {
+    const [p, users] = await Promise.all([
+      this.db.getRepository(OrgTwoFactorPolicy).findOne({ where: { organizationId: org } }),
+      this.db.getRepository(UserTwoFactorRequired).find({ where: { organizationId: org }, select: { userId: true } }),
+    ]);
+    return {
+      requireAll: !!p?.requireAll, updatedByName: p?.updatedByName ?? null, updatedAt: p?.updatedAt ?? null,
+      requiredUserIds: users.map((u) => u.userId),
+      // التفعيل يحتاج رمزًا بالبريد: بدون بريد المنصة لا يستطيع المُلزَمون التفعيل
+      mailReady: await this.mail.ready(),
+    };
+  }
+
+  /**
+   * إلزام كل مستخدمي الجمعية أو إلغاؤه (المستدعي يتحقق أن الفاعل مدير نظام الجمعية).
+   * يُسجَّل في سجل دخول الفاعل بالقيمة قبل وبعد، ولا يُسجَّل شيء إن لم تتغير القيمة.
+   */
+  async setRequireAll(org: string, requireAll: boolean, by: { id: string; name: string }, client?: ClientInfo) {
+    const changed = await this.db.transaction(async (em) => {
+      const [cur] = await em.query(`SELECT require_all FROM org_two_factor_policy WHERE organization_id = $1 FOR UPDATE`, [org]);
+      const before = !!cur?.require_all;
+      if (before === requireAll) return null;
+      await em.createQueryBuilder().insert().into(OrgTwoFactorPolicy)
+        .values({ organizationId: org, requireAll, updatedByName: by.name.slice(0, 200) })
+        .orUpdate(['require_all', 'updated_by_name', 'updated_at'], ['organization_id'])
+        .execute();
+      return before;
+    });
+    if (changed !== null) {
+      await this.log(by.id, 'two_factor_policy_changed', {
+        detail: `إلزام كل المستخدمين: ${changed ? 'نعم' : 'لا'} ← ${requireAll ? 'نعم' : 'لا'}`, client, by,
+      });
+    }
+    return this.policy(org);
+  }
+
+  /** الإلزام الفردي الحالي لمستخدم (للتحقق من صلاحية إلغائه) */
+  requirement(org: string, userId: string) {
+    return this.db.getRepository(UserTwoFactorRequired).findOne({ where: { userId, organizationId: org } });
+  }
+
+  /** إلزام مستخدم بعينه أو إلغاؤه (المستدعي يتحقق أن المستخدم من الجمعية نفسها ومن صلاحية الفاعل) */
+  async setUserRequired(
+    org: string, userId: string, required: boolean,
+    by: { id: string; name: string; superadmin: boolean }, client?: ClientInfo,
+  ) {
+    let changed: boolean;
+    if (required) {
+      const res = await this.db.createQueryBuilder().insert().into(UserTwoFactorRequired)
+        .values({ userId, organizationId: org, requiredByUserId: by.id, requiredByName: by.name.slice(0, 200), requiredBySuperadmin: by.superadmin })
+        .orIgnore().execute();
+      changed = (res.raw?.length ?? res.identifiers.filter(Boolean).length) > 0;
+    } else {
+      const res = await this.db.getRepository(UserTwoFactorRequired).delete({ userId, organizationId: org });
+      changed = (res.affected ?? 0) > 0;
+    }
+    if (changed) {
+      await this.log(userId, required ? 'two_factor_required' : 'two_factor_not_required', {
+        detail: required ? 'أُلزم بالتحقق بخطوتين' : 'أُلغي إلزامه بالتحقق بخطوتين', client, by,
+      });
+    }
+    return { required };
   }
 
   /** من فعّل التحقق بخطوتين من قائمة مستخدمين (لعرض شارة في جدول المستخدمين) */

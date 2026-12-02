@@ -31,8 +31,12 @@ export class UsersService {
       relations: { roles: true },
       order: { fullName: 'ASC' },
     });
-    const tf = await this.twoFactor.enabledMap(users.map((u) => u.id));
-    return users.map((u) => ({ ...this.present(u), twoFactor: tf.get(u.id) ?? null }));
+    const [tf, policy] = await Promise.all([this.twoFactor.enabledMap(users.map((u) => u.id)), this.twoFactor.policy(actor.organizationId)]);
+    const required = new Set(policy.requiredUserIds);
+    return users.map((u) => ({
+      ...this.present(u), twoFactor: tf.get(u.id) ?? null,
+      twoFactorRequired: policy.requireAll || required.has(u.id), twoFactorRequiredIndividually: required.has(u.id),
+    }));
   }
 
   // ---------------- التحقق بخطوتين والأجهزة (مدير الجمعية) ----------------
@@ -41,7 +45,32 @@ export class UsersService {
   async twoFactorView(actor: OrgUser, id: string) {
     const user = await this.find(actor, id);
     if (user.isSuperadmin && !actor.isSuperadmin && user.id !== actor.id) throw new ForbiddenException('فقط مدير النظام يطّلع على دخول مدير نظام');
-    return this.twoFactor.adminView(user.id);
+    const [view, policy] = await Promise.all([this.twoFactor.adminView(user.id), this.twoFactor.policy(actor.organizationId)]);
+    const individually = policy.requiredUserIds.includes(user.id);
+    return { ...view, required: policy.requireAll || individually, requiredIndividually: individually, requireAll: policy.requireAll };
+  }
+
+  /** سياسة الإلزام في الجمعية */
+  twoFactorPolicy(actor: OrgUser) {
+    return this.twoFactor.policy(actor.organizationId);
+  }
+
+  /** إلزام كل مستخدمي الجمعية بالتحقق بخطوتين أو إلغاؤه: لمدير نظام الجمعية فقط */
+  async setRequireAll(actor: OrgUser, requireAll: boolean, client: ClientInfo) {
+    if (!actor.isSuperadmin) throw new ForbiddenException('فقط مدير النظام يقرر إلزام كل المستخدمين بالتحقق بخطوتين');
+    return this.twoFactor.setRequireAll(actor.organizationId, requireAll, { id: actor.id, name: actor.fullName }, client);
+  }
+
+  /** إلزام مستخدم بعينه (أو المدير نفسه) بالتحقق بخطوتين أو إلغاء إلزامه */
+  async setTwoFactorRequired(actor: OrgUser, id: string, required: boolean, client: ClientInfo) {
+    const user = await this.find(actor, id);
+    if (user.isSuperadmin && !actor.isSuperadmin) throw new ForbiddenException('فقط مدير النظام يقرر التحقق بخطوتين لمدير نظام');
+    if (!required && !actor.isSuperadmin) {
+      if (user.id === actor.id) throw new ForbiddenException('لا يمكنك إلغاء إلزام نفسك؛ يلغيه مدير النظام');
+      const current = await this.twoFactor.requirement(actor.organizationId, user.id);
+      if (current?.requiredBySuperadmin) throw new ForbiddenException('ألزمه مدير النظام، فلا يلغي إلزامه إلا مدير النظام');
+    }
+    return this.twoFactor.setUserRequired(actor.organizationId, user.id, required, { id: actor.id, name: actor.fullName, superadmin: !!actor.isSuperadmin }, client);
   }
 
   /** موظف فقد جواله: يُلغى التحقق بخطوتين وكل أجهزته الموثوقة، ويدخل بكلمة المرور وحدها حتى يفعّله من جديد */

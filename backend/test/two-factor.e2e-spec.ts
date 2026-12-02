@@ -41,9 +41,16 @@ describe('Two-step verification (optional)', () => {
     return totpAt(secret, currentStep());
   };
 
+  /** آخر رمز تفعيل أُرسل بالبريد (صندوق الصادر لا يُرسل أثناء الاختبار) */
+  const mailCode = async () => {
+    const [m] = await db.query(`SELECT text FROM mail_outbox WHERE kind = 'two_factor_code' ORDER BY created_at DESC LIMIT 1`);
+    return /رمز التفعيل: (\d{6})/.exec(m?.text ?? '')?.[1] ?? 'missing';
+  };
+
   beforeAll(async () => {
     Object.assign(process.env, {
       DATABASE_URL: DB, JWT_SECRET: 'test-secret', PLATFORM_ADMIN_EMAIL: 'platform@test.org', PLATFORM_ADMIN_PASSWORD: 'Platform123',
+      MAIL_TRANSPORT: 'test', MAIL_FROM: 'noreply@sanabel.test',
     });
     const reset = new DataSource({ type: 'postgres', url: DB });
     await reset.initialize();
@@ -73,6 +80,7 @@ describe('Two-step verification (optional)', () => {
   });
 
   afterAll(async () => {
+    for (const k of ['MAIL_TRANSPORT', 'MAIL_FROM']) delete process.env[k];
     await app.close();
   });
 
@@ -106,9 +114,23 @@ describe('Two-step verification (optional)', () => {
     // قبل التأكيد لا يتغير الدخول
     expect((await loginRaw('clerk@test.org', 'Clerk12345', 'alkhair').expect(200)).body.accessToken).toBeTruthy();
 
-    await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: '000000' }).expect(401);
-    const en = await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: (await freshCode()) }).expect(200);
+    // رمز التطبيق صحيح لكن رمز البريد خاطئ أو مفقود: لا يكتمل التفعيل
+    await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: await freshCode(), emailCode: '000000' }).expect(401);
+    await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: await freshCode() }).expect(400);
+    // رمز البريد يُستعمل مرة واحدة: بعد محاولة برمز تطبيق خاطئ يلزم رمز بريد جديد
+    const firstMail = await mailCode();
+    await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: '000000', emailCode: firstMail }).expect(401);
+    await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: await freshCode(), emailCode: firstMail }).expect(401);
+    expect((await db.query(`SELECT enabled_at FROM user_two_factor WHERE user_id = $1`, [clerkId]))[0].enabled_at).toBeNull();
+    await db.query(`UPDATE user_two_factor SET email_sent_at = now() - interval '2 minutes' WHERE user_id = $1`, [clerkId]);
+    await http.post('/api/auth/two-factor/setup/email-resend').set(as(clerk)).expect(200);
+    const notices = async () => (await db.query(`SELECT count(*)::int AS n FROM mail_outbox WHERE kind = 'two_factor_notice'`))[0].n as number;
+    const before = await notices();
+    const en = await http.post('/api/auth/two-factor/enable').set(as(clerk)).send({ code: (await freshCode()), emailCode: await mailCode() }).expect(200);
     expect(en.body.recoveryCodes).toHaveLength(10);
+    // تنبيه بالبريد بعد التفعيل، ورمز البريد لا يُستعمل مرة ثانية
+    expect(await notices()).toBe(before + 1);
+    expect((await db.query(`SELECT email_code_hash FROM user_two_factor WHERE user_id = $1`, [clerkId]))[0].email_code_hash).toBeNull();
     expect(en.body.recoveryCodes[0]).toMatch(/^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
     (global as Record<string, unknown>).recovery = en.body.recoveryCodes;
     const st = await http.get('/api/auth/two-factor').set(as(clerk)).expect(200);
@@ -204,7 +226,7 @@ describe('Two-step verification (optional)', () => {
     let tok = await login('plain@test.org', 'Plain12345', 'alkhair');
     const s = await http.post('/api/auth/two-factor/setup').set(as(tok)).send({ method: 'totp', password: 'Plain12345' }).expect(200);
     secret = s.body.secret;
-    await http.post('/api/auth/two-factor/enable').set(as(tok)).send({ code: (await freshCode()) }).expect(200);
+    await http.post('/api/auth/two-factor/enable').set(as(tok)).send({ code: (await freshCode()), emailCode: await mailCode() }).expect(200);
     const ch = (await loginRaw('plain@test.org', 'Plain12345', 'alkhair').expect(200)).body.twoFactor.token;
     const done = await http.post('/api/auth/login/two-factor').send({ token: ch, code: (await freshCode()), remember: true }).expect(200);
     tok = done.body.accessToken;
@@ -237,7 +259,7 @@ describe('Two-step verification (optional)', () => {
     await http.post('/api/auth/two-factor/setup').set(as(tok)).send({ method: 'sms', password: 'Clerk12345', phone: '0551234567' }).expect(200);
     const setupCode = await lastCode();
     expect(setupCode).toMatch(/^\d{6}$/);
-    await http.post('/api/auth/two-factor/enable').set(as(tok)).send({ code: setupCode }).expect(200);
+    await http.post('/api/auth/two-factor/enable').set(as(tok)).send({ code: setupCode, emailCode: await mailCode() }).expect(200);
     // النص لا يبقى في سجل الرسائل
     const [saved] = await db.query(`SELECT body FROM message_outbox WHERE kind = 'two_factor' ORDER BY created_at DESC LIMIT 1`);
     expect(saved.body).toBeNull();
@@ -259,7 +281,7 @@ describe('Two-step verification (optional)', () => {
     const adminTok = admin;
     const s = await http.post('/api/auth/two-factor/setup').set(as(adminTok)).send({ method: 'totp', password: 'Admin12345' }).expect(200);
     secret = s.body.secret;
-    await http.post('/api/auth/two-factor/enable').set(as(adminTok)).send({ code: (await freshCode()) }).expect(200);
+    await http.post('/api/auth/two-factor/enable').set(as(adminTok)).send({ code: (await freshCode()), emailCode: await mailCode() }).expect(200);
     expect((await loginRaw('alkhair@test.org', 'Admin12345', 'alkhair').expect(200)).body.twoFactor).toBeTruthy();
     const orgs = await http.get('/api/platform/organizations').set(as(platform)).expect(200);
     const orgId = orgs.body.find((o: { slug: string }) => o.slug === 'alkhair').id;
@@ -276,7 +298,7 @@ describe('Two-step verification (optional)', () => {
     await http.post('/api/auth/two-factor/setup').set(as(platform)).send({ method: 'sms', password: 'Platform123', phone: '0551234567' }).expect(400);
     const s = await http.post('/api/auth/two-factor/setup').set(as(platform)).send({ method: 'totp', password: 'Platform123' }).expect(200);
     secret = s.body.secret;
-    await http.post('/api/auth/two-factor/enable').set(as(platform)).send({ code: (await freshCode()) }).expect(200);
+    await http.post('/api/auth/two-factor/enable').set(as(platform)).send({ code: (await freshCode()), emailCode: await mailCode() }).expect(200);
     const ch = await loginRaw('admin', 'Platform123').expect(200);
     expect(ch.body.twoFactor.method).toBe('totp');
     await http.post('/api/auth/login/two-factor').send({ token: ch.body.twoFactor.token, code: (await freshCode()) }).expect(200);

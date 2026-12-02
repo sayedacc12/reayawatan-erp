@@ -1,12 +1,14 @@
 import { Throttle } from '@nestjs/throttler';
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentOrgUser, OrgUser, RequirePermissions } from '../auth/decorators';
 import { PasswordResetService } from '../auth/password-reset.service';
 import { CORE_PERMISSIONS } from '../core.manifest';
 import { WorkloadService } from '../tasks/workload.service';
 import { AssignmentsService } from './assignments.service';
-import { CreateAssignmentDto, CreateUserDto, EmailTempPasswordDto, TempPasswordDto, UpdateUserDto } from './users.dto';
+import {
+  CreateAssignmentDto, CreateUserDto, EmailTempPasswordDto, TempPasswordDto, TwoFactorRequireAllDto, TwoFactorRequiredDto, UpdateUserDto,
+} from './users.dto';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -61,6 +63,27 @@ export class UsersController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   emailTempPassword(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EmailTempPasswordDto) {
     return this.resets.emailByOrg(actor, id, dto.password);
+  }
+
+  /** إلزام التحقق بخطوتين في الجمعية: الكل، ومن أُلزم بعينه */
+  @Get('two-factor-policy')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  twoFactorPolicy(@CurrentOrgUser() actor: OrgUser) {
+    return this.users.twoFactorPolicy(actor);
+  }
+
+  /** إلزام كل مستخدمي الجمعية أو إلغاؤه (مدير النظام فقط) */
+  @Put('two-factor-policy')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  setTwoFactorPolicy(@CurrentOrgUser() actor: OrgUser, @Body() dto: TwoFactorRequireAllDto, @Req() req: Request) {
+    return this.users.setRequireAll(actor, dto.requireAll, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
+  }
+
+  /** إلزام مستخدم بعينه بالتحقق بخطوتين أو إلغاؤه */
+  @Put(':id/two-factor/required')
+  @RequirePermissions(CORE_PERMISSIONS.usersManage)
+  setTwoFactorRequired(@CurrentOrgUser() actor: OrgUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TwoFactorRequiredDto, @Req() req: Request) {
+    return this.users.setTwoFactorRequired(actor, id, dto.required, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
   }
 
   /** التحقق بخطوتين لموظف: حالته وأجهزته الموثوقة وسجل دخوله */

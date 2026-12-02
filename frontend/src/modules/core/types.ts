@@ -9,6 +9,8 @@ export interface UserRow {
   roles: RoleRef[];
   /** طريقة التحقق بخطوتين إن فعّله المستخدم */
   twoFactor?: 'totp' | 'sms' | null;
+  /** مُلزَم بالتحقق بخطوتين (بإعداد الجمعية أو بعينه) */
+  twoFactorRequired?: boolean;
 }
 export interface RoleRow {
   id: string;

@@ -3,10 +3,10 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
 import {
-  ChangePasswordDto, ForgotPasswordDto, LoginDto, LoginTwoFactorDto, TwoFactorCodeDto, TwoFactorDisableDto,
+  ChangePasswordDto, ForgotPasswordDto, LoginDto, LoginTwoFactorDto, TwoFactorDisableDto, TwoFactorEnableDto,
   TwoFactorPasswordDto, TwoFactorSetupDto, TwoFactorTokenDto,
 } from './auth.dto';
-import { AllowWithTempPassword, AuthenticatedOnly, AuthUser, CurrentUser, Public } from './decorators';
+import { AllowDuringTwoFactorSetup, AllowWithTempPassword, AuthenticatedOnly, AuthUser, CurrentUser, Public } from './decorators';
 import { ClientInfo, TwoFactorService } from './two-factor.service';
 
 const clientOf = (req: Request): ClientInfo => ({ ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
@@ -46,6 +46,7 @@ export class AuthController {
   // ---------------- التحقق بخطوتين للمستخدم نفسه ----------------
 
   @AuthenticatedOnly(OWN)
+  @AllowDuringTwoFactorSetup()
   @Get('two-factor')
   twoFactorStatus(@CurrentUser() user: AuthUser) {
     return this.twoFactor.status(user);
@@ -53,6 +54,7 @@ export class AuthController {
 
   @AuthenticatedOnly(OWN)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @AllowDuringTwoFactorSetup()
   @Post('two-factor/setup')
   @HttpCode(200)
   twoFactorSetup(@CurrentUser() user: AuthUser, @Body() dto: TwoFactorSetupDto) {
@@ -61,18 +63,30 @@ export class AuthController {
 
   @AuthenticatedOnly(OWN)
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @AllowDuringTwoFactorSetup()
   @Post('two-factor/setup/resend')
   @HttpCode(200)
   twoFactorSetupResend(@CurrentUser() user: AuthUser) {
     return this.twoFactor.resendSetup(user);
   }
 
+  /** إعادة إرسال رمز التفعيل إلى البريد (دقيقة بين رسالتين) */
+  @AuthenticatedOnly(OWN)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @AllowDuringTwoFactorSetup()
+  @Post('two-factor/setup/email-resend')
+  @HttpCode(200)
+  twoFactorSetupEmailResend(@CurrentUser() user: AuthUser) {
+    return this.twoFactor.resendSetupEmail(user);
+  }
+
   @AuthenticatedOnly(OWN)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @AllowDuringTwoFactorSetup()
   @Post('two-factor/enable')
   @HttpCode(200)
-  twoFactorEnable(@CurrentUser() user: AuthUser, @Body() dto: TwoFactorCodeDto, @Req() req: Request) {
-    return this.twoFactor.enable(user, dto.code, clientOf(req));
+  twoFactorEnable(@CurrentUser() user: AuthUser, @Body() dto: TwoFactorEnableDto, @Req() req: Request) {
+    return this.twoFactor.enable(user, dto.code, dto.emailCode, clientOf(req));
   }
 
   @AuthenticatedOnly(OWN)
@@ -122,12 +136,14 @@ export class AuthController {
   }
 
   @AllowWithTempPassword()
+  @AllowDuringTwoFactorSetup()
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return this.auth.session(user.id);
   }
 
   @AllowWithTempPassword()
+  @AllowDuringTwoFactorSetup()
   @Post('change-password')
   @HttpCode(204)
   async changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {

@@ -100,3 +100,13 @@ export class EmailTempPasswordDto {
   @MaxLength(100)
   password!: string;
 }
+
+export class TwoFactorRequireAllDto {
+  @IsBoolean()
+  requireAll!: boolean;
+}
+
+export class TwoFactorRequiredDto {
+  @IsBoolean()
+  required!: boolean;
+}

@@ -145,6 +145,31 @@ export const templates = {
     note: v.isNew ? 'إذا لم تكن تتوقع هذه الرسالة فتجاهلها.' : 'إذا لم تطلب كلمة مرور جديدة فتواصل مع مسؤول الحسابات فورًا.',
   }),
 
+  twoFactorEmailCode: (v: { place: string; name: string; code: string; minutes: number }) => mailLayout({
+    title: 'رمز تفعيل التحقق بخطوتين',
+    subject: `رمز تفعيل التحقق بخطوتين - ${v.place}`,
+    greeting: `السلام عليكم ${v.name}،`,
+    paragraphs: [
+      `طُلب تفعيل التحقق بخطوتين على حسابك في ${v.place}. لإكمال التفعيل اكتب هذا الرمز في النظام.`,
+      `الرمز صالح ${v.minutes} دقيقة، ولا يكتمل التفعيل بدونه.`,
+    ],
+    facts: [{ label: 'رمز التفعيل', value: v.code, ltr: true }],
+    note: 'إذا لم تطلب التفعيل فلا تشارك الرمز مع أحد، وغيّر كلمة مرورك فورًا، وتواصل مع مسؤول الحسابات في الشركة.',
+  }),
+
+  twoFactorNotice: (v: { place: string; name: string; what: 'enabled' | 'disabled' | 'reset'; when: string; by?: string | null; device?: string | null }) => mailLayout({
+    title: v.what === 'enabled' ? 'فُعّل التحقق بخطوتين على حسابك' : 'أُلغي التحقق بخطوتين على حسابك',
+    subject: `${v.what === 'enabled' ? 'تفعيل' : 'إلغاء'} التحقق بخطوتين - ${v.place}`,
+    greeting: `السلام عليكم ${v.name}،`,
+    paragraphs: [
+      v.what === 'enabled' ? `فُعّل التحقق بخطوتين على حسابك في ${v.place}. سيُطلب منك رمز من جوالك عند الدخول.`
+        : v.what === 'reset' ? `ألغى ${v.by ?? 'مسؤول الحسابات'} التحقق بخطوتين على حسابك في ${v.place}. أعد تفعيله من «حسابي» بعد الدخول.`
+          : `أُلغي التحقق بخطوتين على حسابك في ${v.place}.`,
+    ],
+    facts: [{ label: 'الوقت', value: v.when }, ...(v.device ? [{ label: 'الجهاز', value: v.device }] : [])],
+    note: 'إذا لم تكن أنت من قام بذلك فغيّر كلمة مرورك فورًا وتواصل مع مسؤول الحسابات في الشركة.',
+  }),
+
   lifecycle: (v: { orgName: string; stage: 'trial_ending' | 'trial_expired' | 'mutual' | 'final'; endsOn: string | null; deleteOn: string; days: number; slug: string }) => {
     const titles = {
       trial_ending: 'الفترة التجريبية تنتهي قريبًا',
