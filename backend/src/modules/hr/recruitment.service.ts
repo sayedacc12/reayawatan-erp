@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { ModuleCatalogService } from '../../core/modules/module-catalog.service';
 import { OrgUser } from '../../core/auth/decorators';
 import { findCompany } from '../../core/company';
 import { User } from '../../core/entities';
@@ -114,7 +115,10 @@ export async function linkHire(em: EntityManager, actor: OrgUser, candidateId: s
 export class RecruitmentService implements OnApplicationBootstrap {
   private readonly logger = new Logger('Recruitment');
 
-  constructor(private readonly db: DataSource, private readonly core: HrCore, private readonly files: FileStore, private readonly mail: MailService) {}
+  constructor(
+    private readonly db: DataSource, private readonly core: HrCore, private readonly files: FileStore, private readonly mail: MailService,
+    private readonly catalog: ModuleCatalogService,
+  ) {}
 
   /**
    * منشأة الشركة: يُفعَّل اشتراط المقابلة للتعيين مرة واحدة (organization_starters = hr.recruitment) بقرار المالك
@@ -126,6 +130,8 @@ export class RecruitmentService implements OnApplicationBootstrap {
   }
 
   async applyCompanyDefaults(): Promise<boolean> {
+    // صلاحيات التوظيف يجب أن تكون في القاعدة قبل منحها للأدوار، وإلا سُجل الإعداد منفذًا بلا منح
+    await this.catalog.synced();
     return this.db.transaction(async (em) => {
       const company = await findCompany(em);
       if (!company) return false;
