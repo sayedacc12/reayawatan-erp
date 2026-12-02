@@ -1,10 +1,17 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { createTransport, Transporter } from 'nodemailer';
-import { DataSource } from 'typeorm';
+import { DataSource, FindOptionsWhere, IsNull } from 'typeorm';
 import { PlatformSetting } from '../subscriptions/entities';
 import { MailMessage, MAIL_STATUSES, MailStatus } from './mail-outbox.entity';
 import { DEFAULT_MAIL_SETTINGS, EMAIL_RE, MAIL_EVENTS, MailEvent, MailSettings, mailSettings, maskEmail, smtpEnv, SmtpEnv } from './mail-settings';
-import { MailContent, templates } from './mail-templates';
+import { MailContent, mailLayout, templates } from './mail-templates';
+
+/** من غيّر الإعدادات أو أعاد الإرسال (للسجل) */
+export interface MailActor { id: string; name: string }
+/** رسائل النظام التي فيها تفاصيل حوادث أمنية أو تشغيلية: تظهر في سجل الشركة بلا نص */
+const SYSTEM_ONLY_KINDS = ['security_alert', 'security_daily', 'backup_alert'];
+const HISTORY_KEY = 'mail_history';
+const HISTORY_MAX = 200;
 
 export interface QueueMail extends MailContent {
   to: string | (string | null | undefined)[];
@@ -34,16 +41,18 @@ const isAuthError = (e: unknown) => {
 /** شرح عربي مختصر لأخطاء الخادم الشائعة لمدير المنصة */
 export function explainError(e: unknown): string {
   const x = e as { code?: string; responseCode?: number; message?: string };
-  if (isAuthError(e)) return 'رفض Gmail اسم المستخدم أو كلمة مرور التطبيق. تأكد من كلمة مرور التطبيق في ملف .env على السيرفر';
+  if (isAuthError(e)) return 'رفض خادم البريد اسم المستخدم أو كلمة مرور التطبيق. أنشئ كلمة مرور تطبيق جديدة من إعدادات أمان Zoho للصندوق نفسه، ثم أعد تشغيل الأمر bash deploy/mail-setup.sh على السيرفر';
   if (x?.code === 'ECONNECTION' || x?.code === 'ETIMEDOUT' || x?.code === 'ESOCKET' || x?.code === 'EDNS') return 'تعذر الاتصال بخادم البريد. تحقق من اتصال السيرفر بالإنترنت ومن المنفذ';
+  // Zoho يرفض الإرسال باسم بريد غير الصندوق الذي سجّل الدخول (أو أسمائه المستعارة)
+  if (x?.responseCode === 553 && /relay|sender|not allowed/i.test(x?.message ?? '')) return 'رفض خادم البريد عنوان المرسل: يجب أن يكون بريد الإرسال هو نفسه صندوق الدخول (أو اسمًا مستعارًا له في Zoho)';
   if (x?.responseCode === 550 || x?.responseCode === 553) return `رفض الخادم عنوان المستلم: ${x.message ?? ''}`.slice(0, 480);
-  if (x?.responseCode === 421 || x?.responseCode === 454 || /limit|quota/i.test(x?.message ?? '')) return 'تجاوزت الحد المسموح من Gmail مؤقتًا، وستُعاد المحاولة لاحقًا';
+  if (x?.responseCode === 421 || x?.responseCode === 454 || /limit|quota/i.test(x?.message ?? '')) return 'تجاوزت الحد المسموح من مزود البريد مؤقتًا، وستُعاد المحاولة لاحقًا';
   return (x?.message ?? String(e)).slice(0, 480);
 }
 
 /**
  * خدمة البريد الصادر للمنصة. قابلة للتبديل: الإرسال عبر SMTP بإعدادات من ملف .env
- * (Gmail الآن، وGoogle Workspace أو أي مزود لاحقًا بتغيير الإعدادات فقط).
+ * (Zoho Mail لرعاية وطن، أو Gmail أو أي مزود آخر بتغيير الإعدادات فقط).
  * كل رسالة تُحفظ في صندوق الصادر، والعامل يرسلها ويعيد المحاولة عند الفشل ويحترم الحد اليومي.
  */
 @Injectable()
@@ -216,7 +225,7 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     const email = to?.trim().toLowerCase();
     if (!email || !EMAIL_RE.test(email)) throw new BadRequestException('اكتب بريدًا إلكترونيًا صحيحًا');
     const env = smtpEnv();
-    if (env.mode === 'off') throw new BadRequestException('البريد غير مضبوط على السيرفر بعد. أضف بيانات Gmail في ملف .env ثم أعد التشغيل');
+    if (env.mode === 'off') throw new BadRequestException('البريد غير مضبوط على السيرفر بعد. نفّذ على السيرفر: cd ~/reayawatan-erp && bash deploy/mail-setup.sh');
     const s = await this.settings();
     const t = templates.test(by);
     const row = await this.db.getRepository(MailMessage).save({
@@ -243,7 +252,7 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
       mode: env.mode,
       host: env.host, port: env.port,
       from: env.from,
-      provider: env.host === 'smtp.gmail.com' ? 'Gmail' : env.mode === 'test' ? 'اختبار' : env.host,
+      provider: env.host === 'smtp.gmail.com' ? 'Gmail' : env.host?.startsWith('smtp.zoho.') || env.host?.startsWith('smtppro.zoho.') ? 'Zoho Mail' : env.mode === 'test' ? 'اختبار' : env.host,
       sentLast24h: await this.sentLast24h(),
       counts: Object.fromEntries(MAIL_STATUSES.map((k) => [k, counts.find((c) => c.status === k)?.n ?? 0])),
       settings: s,
@@ -251,7 +260,7 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     };
   }
 
-  async saveSettings(dto: Partial<MailSettings>) {
+  async saveSettings(dto: Partial<MailSettings>, by?: MailActor) {
     const cur = await this.settings();
     const adminEmails = (dto.adminEmails ?? cur.adminEmails).map((e) => e.trim().toLowerCase()).filter(Boolean);
     const bad = adminEmails.filter((e) => !EMAIL_RE.test(e));
@@ -264,8 +273,45 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     const events = { ...cur.events };
     for (const k of Object.keys(MAIL_EVENTS) as MailEvent[]) if (typeof dto.events?.[k] === 'boolean') events[k] = dto.events[k];
     const value: MailSettings = { enabled: dto.enabled ?? cur.enabled, senderName, replyTo, adminEmails: [...new Set(adminEmails)].slice(0, 10), dailyLimit, events };
-    await this.db.getRepository(PlatformSetting).save({ key: 'mail', value: value as unknown as Record<string, unknown> });
+    const routingChanged = value.enabled !== cur.enabled || JSON.stringify(value.adminEmails) !== JSON.stringify(cur.adminEmails) || value.replyTo !== cur.replyTo;
+    // تنبيه المستلمين السابقين قبل الحفظ: تغيير مستلمي التنبيهات أو إيقاف البريد لا يمر بصمت
+    if (routingChanged) await this.noticeRoutingChange(cur, value, by);
+    await this.db.transaction(async (em) => {
+      await em.getRepository(PlatformSetting).save({ key: 'mail', value: value as unknown as Record<string, unknown> });
+      await this.record(em, { action: 'settings', by, before: cur, after: value });
+    });
     return this.status();
+  }
+
+  /** سجل تغييرات إعدادات البريد وإعادة الإرسال: من ومتى وماذا والقيم قبل وبعد (آخر 200 حركة) */
+  private async record(em: DataSource['manager'], e: { action: string; by?: MailActor; before?: unknown; after?: unknown; messageId?: string }) {
+    const [row] = await em.query(`SELECT value FROM platform_settings WHERE key = $1 FOR UPDATE`, [HISTORY_KEY]);
+    const list = ((row?.value as { items?: unknown[] } | undefined)?.items ?? []).slice(-(HISTORY_MAX - 1));
+    list.push({ at: new Date().toISOString(), action: e.action, byId: e.by?.id ?? null, byName: e.by?.name ?? null, before: e.before ?? null, after: e.after ?? null, messageId: e.messageId ?? null });
+    await em.getRepository(PlatformSetting).save({ key: HISTORY_KEY, value: { items: list } });
+  }
+
+  async history() {
+    const [row] = await this.db.query(`SELECT value FROM platform_settings WHERE key = $1`, [HISTORY_KEY]);
+    return [...(((row?.value as { items?: unknown[] } | undefined)?.items) ?? [])].reverse();
+  }
+
+  private async noticeRoutingChange(before: MailSettings, after: MailSettings, by?: MailActor) {
+    const to = before.adminEmails.length ? before.adminEmails : [smtpEnv().from];
+    const list = (xs: string[]) => (xs.length ? xs.join('، ') : 'بريد الإرسال نفسه');
+    const m = mailLayout({
+      title: 'تغيّرت إعدادات البريد في النظام',
+      subject: 'تنبيه: تغيّرت إعدادات البريد في النظام',
+      paragraphs: ['تغيّرت إعدادات البريد التي تحدد من يستلم إشعارات الإدارة والتنبيهات. إن لم يكن هذا التغيير معروفًا لكم، راجعوا شاشة البريد الإلكتروني في النظام فورًا.'],
+      facts: [
+        { label: 'بواسطة', value: by?.name ?? 'غير معروف' },
+        { label: 'الإرسال', value: `${before.enabled ? 'مفعل' : 'موقوف'} ← ${after.enabled ? 'مفعل' : 'موقوف'}` },
+        { label: 'إشعارات الإدارة قبل', value: list(before.adminEmails), ltr: true },
+        { label: 'إشعارات الإدارة بعد', value: list(after.adminEmails), ltr: true },
+        { label: 'بريد الرد', value: `${before.replyTo ?? '—'} ← ${after.replyTo ?? '—'}`, ltr: true },
+      ],
+    });
+    await this.queue({ ...m, to, kind: 'mail_settings_changed', createdBy: by?.name ?? null });
   }
 
   /** عناوين إشعارات الإدارة: من الإعدادات، وإلا بريد الإرسال نفسه */
@@ -276,34 +322,46 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     return from ? [from] : [];
   }
 
-  async log(q: { status?: string; kind?: string; page?: number }) {
+  /**
+   * نطاق الرسائل: بدون منشأة = كل الرسائل (مدير المنصة)، ومع منشأة = رسائلها ورسائل النظام العامة
+   * (وضع الشركة الواحدة فقط، حيث النظام كله لمنشأة واحدة).
+   */
+  private scoped(base: FindOptionsWhere<MailMessage>, org?: string): FindOptionsWhere<MailMessage>[] {
+    return org ? [{ ...base, organizationId: org }, { ...base, organizationId: IsNull() }] : [base];
+  }
+
+  async log(q: { status?: string; kind?: string; page?: number }, org?: string) {
     const take = 50;
     const page = Math.max(1, Number(q.page) || 1);
-    const where: Record<string, unknown> = {};
-    if (q.status && (MAIL_STATUSES as readonly string[]).includes(q.status)) where.status = q.status;
+    const where: FindOptionsWhere<MailMessage> = {};
+    if (q.status && (MAIL_STATUSES as readonly string[]).includes(q.status)) where.status = q.status as MailStatus;
     if (q.kind) where.kind = q.kind.slice(0, 40);
     const [rows, total] = await this.db.getRepository(MailMessage).findAndCount({
-      where, order: { createdAt: 'DESC' }, take, skip: (page - 1) * take,
+      where: this.scoped(where, org), order: { createdAt: 'DESC' }, take, skip: (page - 1) * take,
       select: { id: true, to: true, subject: true, kind: true, status: true, attempts: true, lastError: true, sentAt: true, createdAt: true, sensitive: true, createdBy: true, nextAttemptAt: true },
     });
     return { rows, total, page, pages: Math.max(1, Math.ceil(total / take)) };
   }
 
   /** معاينة نص رسالة (غير الحساسة) */
-  async preview(id: string) {
-    const m = await this.db.getRepository(MailMessage).findOne({ where: { id } });
+  async preview(id: string, org?: string) {
+    const m = await this.db.getRepository(MailMessage).findOne({ where: this.scoped({ id }, org) });
     if (!m) throw new NotFoundException('الرسالة غير موجودة');
+    if (org && SYSTEM_ONLY_KINDS.includes(m.kind)) throw new BadRequestException('تنبيهات الأمان والنسخ الاحتياطي لا يُعرض نصها هنا؛ تفاصيلها في شاشتيهما');
     if (m.sensitive) throw new BadRequestException('هذه الرسالة تحتوي على بيانات دخول، ولا يُعرض نصها');
     return { html: m.html, text: m.text, subject: m.subject, to: m.to };
   }
 
   /** إعادة محاولة رسالة فشلت */
-  async retry(id: string) {
-    const m = await this.db.getRepository(MailMessage).findOne({ where: { id } });
+  async retry(id: string, org?: string, by?: MailActor) {
+    const m = await this.db.getRepository(MailMessage).findOne({ where: this.scoped({ id }, org) });
     if (!m) throw new NotFoundException('الرسالة غير موجودة');
     if (!['failed', 'queued'].includes(m.status)) throw new BadRequestException('لا يمكن إعادة إرسال هذه الرسالة');
     if (!m.html && !m.text) throw new BadRequestException('نص الرسالة غير محفوظ لأنها تحتوي على بيانات دخول. أنشئ كلمة مرور مؤقتة جديدة بدلًا من ذلك');
-    await this.db.getRepository(MailMessage).update(m.id, { status: 'queued', attempts: 0, nextAttemptAt: new Date(), lastError: null });
+    await this.db.transaction(async (em) => {
+      await em.getRepository(MailMessage).update(m.id, { status: 'queued', attempts: 0, nextAttemptAt: new Date(), lastError: null });
+      await this.record(em, { action: 'retry', by, messageId: m.id, before: { status: m.status, to: m.to, subject: m.subject } });
+    });
     this.kick();
     return { ok: true };
   }

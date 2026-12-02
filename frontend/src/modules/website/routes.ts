@@ -12,5 +12,6 @@ export const websiteRoutes: RouteRecordRaw[] = [
   { path: '/website/pages', component: () => import('./views/PagesView.vue'), meta: meta('صفحات الموقع', P.content) },
   { path: '/website/services', component: () => import('./views/ServicesView.vue'), meta: meta('خدمات الموقع', P.content) },
   { path: '/website/guides', component: () => import('./views/GuidesView.vue'), meta: meta('مكتبة الأدلة', P.guides) },
+  { path: '/website/mail', component: () => import('../platform/views/MailView.vue'), meta: { ...meta('البريد الإلكتروني', P.mail), mailApi: '/website/mail' } },
   { path: '/website/settings', component: () => import('./views/SettingsView.vue'), meta: meta('إعدادات الموقع', P.settings) },
 ];

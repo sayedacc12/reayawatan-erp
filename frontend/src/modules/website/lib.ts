@@ -7,6 +7,7 @@ export const P = {
   content: 'website.content.manage',
   guides: 'website.guides.manage',
   settings: 'website.settings.manage',
+  mail: 'website.mail.manage',
 } as const;
 
 export const SOURCES: Record<string, { l: string; c: string }> = {

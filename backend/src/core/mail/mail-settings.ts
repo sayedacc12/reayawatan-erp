@@ -1,4 +1,6 @@
 import { DataSource, EntityManager } from 'typeorm';
+import { companySlug } from '../company';
+import { COMPANY_BRAND } from '../identity/company-brand';
 
 /** أنواع الرسائل التي يمكن لمدير المنصة إيقافها أو تشغيلها */
 export const MAIL_EVENTS = {
@@ -23,7 +25,7 @@ export interface MailSettings {
   replyTo: string | null;
   /** عناوين تستقبل إشعارات الإدارة (فارغة = بريد الإرسال نفسه) */
   adminEmails: string[];
-  /** الحد اليومي لعدد الرسائل (Gmail يسمح بحوالي 500 يوميًا) */
+  /** الحد اليومي لعدد الرسائل (Zoho Mail Lite وGmail يسمحان بنحو 500 يوميًا) */
   dailyLimit: number;
   events: Record<MailEvent, boolean>;
 }
@@ -37,10 +39,21 @@ export const DEFAULT_MAIL_SETTINGS: MailSettings = {
   events: Object.fromEntries(Object.keys(MAIL_EVENTS).map((k) => [k, true])) as Record<MailEvent, boolean>,
 };
 
+/**
+ * القيم الافتراضية المعتمدة لرعاية وطن: الردود وإشعارات الإدارة تذهب إلى صندوق الشركة المعتمد (info@)،
+ * لا إلى صندوق الإرسال الآلي. ما يحفظه المدير من شاشة البريد يتقدم عليها دائمًا.
+ */
+export function defaultMailSettings(): MailSettings {
+  if (companySlug() !== COMPANY_BRAND.slug) return DEFAULT_MAIL_SETTINGS;
+  const email = COMPANY_BRAND.contact.email;
+  return { ...DEFAULT_MAIL_SETTINGS, replyTo: email, adminEmails: [email] };
+}
+
 export async function mailSettings(db: DataSource | EntityManager): Promise<MailSettings> {
   const [row] = await db.query(`SELECT value FROM platform_settings WHERE key = 'mail'`);
   const v = (row?.value ?? {}) as Partial<MailSettings>;
-  return { ...DEFAULT_MAIL_SETTINGS, ...v, events: { ...DEFAULT_MAIL_SETTINGS.events, ...(v.events ?? {}) } };
+  const d = defaultMailSettings();
+  return { ...d, ...v, events: { ...d.events, ...(v.events ?? {}) } };
 }
 
 /** إعدادات الخادم من متغيرات البيئة (لا تظهر كلمة المرور لأي أحد) */
@@ -61,7 +74,7 @@ export function smtpEnv(env = process.env): SmtpEnv {
   const user = env.SMTP_USER?.trim() || null;
   const host = env.SMTP_HOST?.trim() || (user?.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : null);
   const port = Number(env.SMTP_PORT) || 465;
-  // كلمة مرور تطبيقات Gmail تُعرض بمسافات (xxxx xxxx xxxx xxxx)، فنحذفها
+  // كلمة مرور التطبيقات قد تُعرض بمسافات (xxxx xxxx xxxx xxxx)، فنحذفها
   const pass = env.SMTP_PASS?.replace(/\s+/g, '') || null;
   const from = env.MAIL_FROM?.trim() || user;
   const ready = !!(host && from && (!user || pass));

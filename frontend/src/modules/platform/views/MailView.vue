@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { api } from '../../../api';
 import { useToast } from '../../../stores/toast';
 import { fmtDateTime } from '../labels';
@@ -23,11 +24,14 @@ const KIND: Record<string, string> = {
   test: 'رسالة تجريبية', contract_link: 'رابط العقد', admin_welcome: 'ترحيب بمدير الجمعية', temp_password: 'كلمة مرور مؤقتة',
   lifecycle_trial_ending: 'قرب نهاية التجربة', lifecycle_trial_expired: 'انتهاء التجربة', lifecycle_mutual: 'إنهاء بالتراضي', lifecycle_final: 'تنبيه أخير قبل الحذف',
   inquiry_admin: 'طلب خدمة جديد (للإدارة)', inquiry_ack: 'تأكيد استلام طلب', password_reset: 'استعادة كلمة المرور',
+  'website.lead': 'طلب جديد من الموقع (للفريق)', 'website.visitor': 'رسالة لزائر الموقع', security_alert: 'تنبيه أمني', security_daily: 'التقرير الأمني اليومي', backup_alert: 'تنبيه النسخ الاحتياطي',
 };
 
 const toast = useToast();
+// الشاشة نفسها لمدير المنصة (/platform/mail) ولمدير الشركة في وضع الشركة الواحدة (/website/mail)
+const base = (useRoute().meta.mailApi as string | undefined) ?? '/platform/mail';
 const st = ref<Status | null>(null);
-const form = reactive({ enabled: true, senderName: 'سنابل', replyTo: '', adminEmails: '', dailyLimit: 450, events: {} as Record<string, boolean> });
+const form = reactive({ enabled: true, senderName: 'رعاية وطن', replyTo: '', adminEmails: '', dailyLimit: 450, events: {} as Record<string, boolean> });
 const testTo = ref('');
 const busy = ref(false);
 const testing = ref(false);
@@ -50,13 +54,13 @@ function fill(s: Status) {
 async function loadLog() {
   const q = new URLSearchParams({ page: String(page.value) });
   if (filter.value) q.set('status', filter.value);
-  const r = await api<{ rows: Row[]; pages: number }>(`/platform/mail/log?${q}`);
+  const r = await api<{ rows: Row[]; pages: number }>(`${base}/log?${q}`);
   rows.value = r.rows;
   pages.value = r.pages;
 }
 onMounted(async () => {
   try {
-    fill(await api<Status>('/platform/mail'));
+    fill(await api<Status>(base));
     await loadLog();
   } catch (e) {
     error.value = (e as Error).message;
@@ -66,7 +70,7 @@ onMounted(async () => {
 async function save() {
   busy.value = true;
   try {
-    fill(await api<Status>('/platform/mail/settings', {
+    fill(await api<Status>(`${base}/settings`, {
       method: 'PUT',
       json: {
         enabled: form.enabled, senderName: form.senderName, replyTo: form.replyTo || null, dailyLimit: Number(form.dailyLimit), events: form.events,
@@ -85,20 +89,20 @@ async function sendTest() {
   testing.value = true;
   testResult.value = null;
   try {
-    const r = await api<{ message: string }>('/platform/mail/test', { method: 'POST', json: { to: testTo.value } });
+    const r = await api<{ message: string }>(`${base}/test`, { method: 'POST', json: { to: testTo.value } });
     testResult.value = { ok: true, text: r.message };
   } catch (e) {
     testResult.value = { ok: false, text: (e as Error).message };
   } finally {
     testing.value = false;
-    st.value = await api<Status>('/platform/mail');
+    st.value = await api<Status>(base);
     await loadLog();
   }
 }
 
 async function retry(r: Row) {
   try {
-    await api(`/platform/mail/log/${r.id}/retry`, { method: 'POST' });
+    await api(`${base}/log/${r.id}/retry`, { method: 'POST' });
     toast.success('أُعيدت الرسالة إلى الانتظار');
     await loadLog();
   } catch (e) {
@@ -108,7 +112,7 @@ async function retry(r: Row) {
 async function show(r: Row) {
   if (r.sensitive) return toast.error('هذه الرسالة فيها بيانات دخول، فلا يُعرض نصها');
   try {
-    preview.value = await api(`/platform/mail/log/${r.id}`);
+    preview.value = await api(`${base}/log/${r.id}`);
   } catch (e) {
     toast.error((e as Error).message);
   }
@@ -122,9 +126,9 @@ const usage = computed(() => (st.value ? Math.min(100, Math.round((st.value.sent
   <div>
     <section class="p-hero">
       <div>
-        <p class="p-kicker">إدارة المنصة</p>
+        <p class="p-kicker">إعدادات النظام</p>
         <h1>البريد الإلكتروني</h1>
-        <p class="p-sub">رسائل سنابل الآلية: روابط العقود، وبيانات دخول مديري الجمعيات، وتذكيرات انتهاء التجربة، وإشعارات طلبات الخدمات.</p>
+        <p class="p-sub">الرسائل الآلية التي يرسلها النظام: إشعارات طلبات الموقع، وبيانات الدخول واستعادة كلمة المرور، ودعوات الاجتماعات، والتنبيهات. النظام يرسل فقط، أما قراءة الرسائل الواردة والرد عليها فمن صندوق البريد في Zoho Mail.</p>
       </div>
     </section>
     <div v-if="error" class="alert alert-error">{{ error }}</div>
@@ -134,8 +138,8 @@ const usage = computed(() => (st.value ? Math.min(100, Math.round((st.value.sent
         <h2>البريد غير مفعّل بعد على السيرفر</h2>
         <p>لأسباب الأمان، كلمة مرور البريد لا تُكتب هنا، بل تُحفظ على السيرفر فقط. الخطوات:</p>
         <ol>
-          <li>من حساب Google للبريد المرسل: فعّل «التحقق بخطوتين»، ثم أنشئ «كلمة مرور للتطبيقات» باسم سنابل.</li>
-          <li>على السيرفر نفّذ الأمر: <code dir="ltr">bash deploy/mail-setup.sh</code> والصق كلمة مرور التطبيق عندما يطلبها.</li>
+          <li>ادخل Zoho Mail بالصندوق الذي سيرسل منه النظام (مثل info@reayawatan.com)، ثم من «My Account» ← «Security» ← «App Passwords» أنشئ كلمة مرور تطبيق باسم «النظام» وانسخها.</li>
+          <li>على السيرفر نفّذ الأمر: <code dir="ltr">cd ~/reayawatan-erp &amp;&amp; bash deploy/mail-setup.sh</code> والصق كلمة مرور التطبيق عندما يطلبها.</li>
           <li>ارجع لهذه الصفحة واضغط «إرسال رسالة تجريبية».</li>
         </ol>
         <p class="muted small">حتى ذلك الحين تُسجَّل الرسائل في السجل بحالة «لم تُرسل» ولا يتأثر أي شيء آخر.</p>
@@ -159,7 +163,7 @@ const usage = computed(() => (st.value ? Math.min(100, Math.round((st.value.sent
               <div class="bar"><i :style="{ width: `${usage}%` }" :class="{ hot: usage > 80 }" /></div>
             </dd>
           </dl>
-          <p class="muted small">حساب Gmail العادي يسمح بنحو 500 رسالة يوميًا. عند بلوغ الحد تنتظر الرسائل وتُرسل تلقائيًا في اليوم التالي.</p>
+          <p class="muted small">مزودات البريد تحدد عدد الرسائل اليومي (نحو 500 في Zoho Mail Lite وGmail). عند بلوغ الحد تنتظر الرسائل وتُرسل تلقائيًا في اليوم التالي.</p>
 
           <h2 style="margin-top: 18px">إرسال رسالة تجريبية</h2>
           <form class="test-row" @submit.prevent="sendTest">
@@ -172,17 +176,17 @@ const usage = computed(() => (st.value ? Math.min(100, Math.round((st.value.sent
         <section class="card p-panel">
           <h2>الإعدادات</h2>
           <form @submit.prevent="save">
-            <label class="check"><input v-model="form.enabled" type="checkbox" /> تفعيل إرسال البريد من المنصة</label>
+            <label class="check"><input v-model="form.enabled" type="checkbox" /> تفعيل إرسال البريد من النظام</label>
             <div class="field"><label>اسم المرسل</label><input v-model="form.senderName" class="input" maxlength="60" /></div>
             <div class="field">
               <label>بريد الرد <small class="muted">(اختياري)</small></label>
-              <input v-model="form.replyTo" class="input" dir="ltr" type="email" placeholder="info@sanabelerp.com" />
+              <input v-model="form.replyTo" class="input" dir="ltr" type="email" placeholder="info@reayawatan.com" />
               <small class="muted">إذا ضغط المستلم «رد» تذهب رسالته لهذا البريد بدل بريد الإرسال.</small>
             </div>
             <div class="field">
               <label>بريد إشعارات الإدارة</label>
               <textarea v-model="form.adminEmails" class="input" dir="ltr" rows="2" :placeholder="st.from ?? ''" />
-              <small class="muted">تصله إشعارات طلبات الخدمات الجديدة. اتركه فارغًا لاستخدام بريد الإرسال نفسه. عنوان في كل سطر.</small>
+              <small class="muted">تصله إشعارات الإدارة (طلبات الموقع الجديدة وتنبيهات النسخ الاحتياطي والأمان). اتركه فارغًا لاستخدام بريد الإرسال نفسه. عنوان في كل سطر.</small>
             </div>
             <div class="field"><label>الحد اليومي للرسائل</label><input v-model.number="form.dailyLimit" class="input" type="number" min="1" max="100000" dir="ltr" /></div>
             <fieldset class="events">

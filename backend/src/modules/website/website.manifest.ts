@@ -8,6 +8,7 @@ export const WEBSITE_PERMISSIONS = {
   content: 'website.content.manage',
   guides: 'website.guides.manage',
   settings: 'website.settings.manage',
+  mail: 'website.mail.manage',
 } as const;
 
 const P = WEBSITE_PERMISSIONS;
@@ -32,6 +33,7 @@ export const websiteManifest: ErpModuleManifest = {
     { code: P.content, name: 'تعديل محتوى صفحات الموقع وخدماته' },
     { code: P.guides, name: 'إدارة مكتبة الأدلة المجانية' },
     { code: P.settings, name: 'إعدادات الموقع: إشعارات الفريق وصلاحيات الوحدة' },
+    { code: P.mail, name: 'البريد الإلكتروني للنظام: حالة الإرسال والرسالة التجريبية والإعدادات وسجل الرسائل' },
   ],
   settingsPermission: P.settings,
   menu: [
@@ -42,6 +44,7 @@ export const websiteManifest: ErpModuleManifest = {
     { label: 'صفحات الموقع', path: '/website/pages', permission: P.content, group: 'المحتوى' },
     { label: 'الخدمات', path: '/website/services', permission: P.content, group: 'المحتوى' },
     { label: 'مكتبة الأدلة', path: '/website/guides', permission: P.guides, group: 'المحتوى' },
+    { label: 'البريد الإلكتروني', path: '/website/mail', permission: P.mail },
     { label: 'الإعدادات', path: '/website/settings', permission: P.settings },
   ],
 };
