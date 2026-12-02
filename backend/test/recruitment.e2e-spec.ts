@@ -128,6 +128,18 @@ describe('Recruitment and personal interviews', () => {
     await db.query(`UPDATE organizations SET allowed_screens = NULL WHERE id = $1`, [org]);
   });
 
+  it('shows the recruitment screen in the menu to whoever approves hiring, not only to whoever manages it', async () => {
+    const role = await http.post('/api/roles').set(as(tk.director)).send({ name: 'معتمد التعيين', permissions: ['hr.dashboard.read', 'hr.recruitment.approve'] }).expect(201);
+    await http.post('/api/users').set(as(tk.director)).send({ fullName: 'معتمد التعيين', email: 'ceo@rw.test', password: 'Approver2026', roleIds: [role.body.id] }).expect(201);
+    const ceo = (await http.post('/api/auth/login').send({ login: 'ceo@rw.test', password: 'Approver2026' }).expect(200)).body.accessToken as string;
+    const paths = async (t: string) => ((await http.get('/api/auth/me').set(as(t)).expect(200)).body.apps as { menu: { path: string }[] }[])
+      .flatMap((a) => a.menu.map((m) => m.path));
+    expect(await paths(ceo)).toContain('/hr/recruitment');
+    expect(await paths(tk.hr)).toContain('/hr/recruitment');
+    expect(await paths(tk.clerk)).not.toContain('/hr/recruitment');
+    await http.get(`${R}/candidates`).set(as(ceo)).expect(200);
+  });
+
   it('publishes a job posting on the careers page and accepts applications with a PDF CV', async () => {
     const base = { jobId: ids.job, title: 'مستشار تخطيط استراتيجي', summary: 'نبحث عن مستشار يقود مشاريع التخطيط الاستراتيجي للجمعيات', engagement: 'contractor', isPublished: true };
     await http.post(`${R}/postings`).set(as(tk.clerk)).send(base).expect(403);

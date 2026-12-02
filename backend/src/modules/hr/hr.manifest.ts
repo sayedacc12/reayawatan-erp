@@ -78,7 +78,7 @@ export const hrManifest: ErpModuleManifest = {
     { label: 'لوحة الموارد البشرية', path: '/hr', permission: P.read },
     { label: 'الموظفون', path: '/hr/employees', permission: P.read, group: 'شؤون الموظفين' },
     { label: 'طلبات الموظفين', path: '/hr/requests', permission: P.requests, group: 'شؤون الموظفين' },
-    { label: 'التوظيف والمقابلات', path: '/hr/recruitment', permission: P.recruitment, group: 'شؤون الموظفين' },
+    { label: 'التوظيف والمقابلات', path: '/hr/recruitment', permission: P.recruitment, anyOf: [P.approveRecruitment], group: 'شؤون الموظفين' },
     { label: 'الإجازات', path: '/hr/leaves', permission: P.read, group: 'شؤون الموظفين' },
     { label: 'الحضور والانصراف', path: '/hr/attendance', permission: P.read, group: 'شؤون الموظفين' },
     { label: 'مسير الرواتب', path: '/hr/payroll', permission: P.salaries, group: 'شؤون الموظفين' },
