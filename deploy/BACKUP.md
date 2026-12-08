@@ -60,6 +60,22 @@ bash deploy/backup.sh setup-oracle
 4. اختر حساب Google، ووافق. الصلاحية محدودة: يرى رعاية وطن الملفات التي ينشئها هو فقط، ولا يرى بقية ملفاتك.
 5. ترجع للسيرفر فتجده كتب «الربط يعمل». النسخ تُحفظ في Drive في مجلد `reayawatan-backups`.
 
+### معرّف Google خاص برعاية وطن (مهم لمنع الفشل)
+
+بدون هذا المعرّف يستخدم السكربت المعرّف العام لأداة rclone، وهو مشترك بين كل مستخدميها في العالم.
+عندما يتجاوزون حد الطلبات يرفض Google نسختنا برسالة `RATE_LIMIT_EXCEEDED`، خصوصًا قرب منتصف الليل بتوقيت غرينتش (3 فجرًا بتوقيت الرياض).
+السكربت يعيد المحاولة 3 مرات بين كل مرة 10 دقائق، لكن الحل الدائم معرّف خاص بنا:
+
+1. افتح [console.cloud.google.com](https://console.cloud.google.com) بحساب Google نفسه، وأنشئ مشروعًا جديدًا باسم `reayawatan-backup`.
+2. من **APIs & Services ← Library** ابحث عن **Google Drive API** ثم **Enable**.
+3. من **Google Auth Platform** (أو **OAuth consent screen**): اختر **External**، واكتب اسم التطبيق `Reayawatan Backup` وبريدك، ثم احفظ.
+4. في صفحة **Audience** اضغط **Publish app** ليصبح **In production**. هذه الخطوة ضرورية: لو بقي **Testing** يتوقف الربط تلقائيًا بعد 7 أيام.
+5. من **Clients** (أو **Credentials ← Create credentials ← OAuth client ID**): النوع **Desktop app**، الاسم `reayawatan-rclone`، ثم **Create**.
+6. انسخ **Client ID** و**Client secret** (لا ترسلهما في أي محادثة).
+7. أعد ربط Drive بالخطوات أعلاه (`ssh -L ...` ثم `bash deploy/backup.sh setup-drive`)، والصق القيمتين عندما يطلبهما.
+   عند الموافقة قد يظهر تحذير «Google hasn't verified this app»: اضغط **Advanced** ثم **Go to Reayawatan Backup**، فهو تطبيقك أنت.
+8. جرّب: `bash deploy/backup.sh run`
+
 ---
 
 ## ثالثًا: أول نسخة الآن
@@ -100,5 +116,6 @@ bash deploy/backup.sh restore oracle 2026-11-20_0300
 - الإعدادات والمفاتيح في `/etc/reayawatan-backup/` على السيرفر فقط، ولا يقرؤها إلا root، ولا تُرفع إلى GitHub.
 - قاعدة البيانات تُنسخ بصيغة `pg_dump -Fc` (مضغوطة)، والملفات المرفوعة بصيغة `tar.gz`.
 - المؤقت: `systemctl list-timers rw-backup.timer`، وسجل آخر تشغيل: `journalctl -u rw-backup -n 50`.
+- إذا فشل الرفع إلى أي وجهة يعيد السكربت المحاولة (3 مرات، بينها 10 دقائق)، ويمكن تغيير ذلك بالمتغيرين `UPLOAD_ATTEMPTS` و`RETRY_WAIT`.
 - تجربة الاستعادة الأسبوعية تستخدم مساحة مؤقتة بحجم القاعدة لدقائق ثم تُحذف.
 - عند فشل نسخة أو تأخرها أو فشل تجربة الاسترجاع تصل رسالة واحدة لعناوين الإدارة في إعدادات البريد (يمكن إيقافها من «البريد الإلكتروني» ← الأحداث).
