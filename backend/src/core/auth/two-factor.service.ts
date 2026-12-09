@@ -522,7 +522,7 @@ export class TwoFactorService implements OnApplicationBootstrap, OnApplicationSh
         await this.rows.delete({ userId: user.id });
         throw new BadRequestException(emailProblem);
       }
-      const url = otpauthUrl(secret, user.username ?? user.email, user.organizationName ? `Sanabel ${user.organizationSlug ?? ''}`.trim() : 'Sanabel');
+      const url = otpauthUrl(secret, user.username ?? user.email, 'Reayawatan');
       return { method: 'totp' as const, secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }), emailHint: maskEmail(user.email) };
     }
 

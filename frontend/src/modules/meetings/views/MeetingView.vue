@@ -64,7 +64,9 @@ async function makeInvite(a: Att) {
   if (a.hasInviteLink && !confirm(`لـ${a.name} رابط دعوة سارٍ. إصدار رابط جديد يلغي السابق. متابعة؟`)) return;
   busy.value = true;
   try {
-    invite.value = await api(`/meetings/m/${props.id}/attendees/${a.id}/invite-link`, { method: 'POST' });
+    const r = await api<{ name: string; url: string; note: string }>(`/meetings/m/${props.id}/attendees/${a.id}/invite-link`, { method: 'POST' });
+    // رابط نسبي إن لم يُضبط دومين النظام في الخادم: يُكمل بعنوان الصفحة الحالية
+    invite.value = { ...r, url: r.url.startsWith('/') ? `${window.location.origin}${r.url}` : r.url };
     modal.value = 'invite';
     await load();
   } catch (e) {

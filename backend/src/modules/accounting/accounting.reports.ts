@@ -275,7 +275,8 @@ export class AccountingReports implements OnModuleInit {
             const vatNo = typeof r.vat_number === 'string' && r.vat_number.trim() ? r.vat_number.trim() : null;
             const issues = [
               vatNo && !VAT_NO_RE.test(vatNo) ? 'صيغة الرقم الضريبي غير صحيحة' : null,
-              vat !== 0 && Math.abs(Math.abs(vat) - Math.abs(subtotal) * 0.15) > 1 ? 'الضريبة ليست 15% من المبلغ' : null,
+              // المقارنة بالهللات (أعداد صحيحة): الفرق المسموح ريال واحد
+              vat !== 0 && Math.abs(Math.abs(Math.round(vat * 100)) * 100 - Math.abs(Math.round(subtotal * 100)) * 15) > 10000 ? 'الضريبة ليست 15% من المبلغ' : null,
             ].filter((x): x is string => !!x);
             const deductible = vat !== 0 && !!vatNo;
             const status = !deductible ? 'none' : issues.length ? 'review' : 'ready';
