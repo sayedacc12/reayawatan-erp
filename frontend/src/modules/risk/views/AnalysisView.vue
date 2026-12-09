@@ -7,6 +7,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import { loadConfig, P, todayStr, type ConfigPayload } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -129,7 +130,8 @@ async function convert() {
         <h2>نقل إلى سجل المخاطر</h2>
         <p class="rk-note">{{ toRisk.text }}</p>
         <label class="field"><span>تصنيف الخطر</span><select v-model="toRisk.category" class="input"><option v-for="c in meta.config.categories" :key="c.code" :value="c.code">{{ c.name }}</option></select></label>
-        <label class="field"><span>مالك الخطر</span><input v-model="toRisk.ownerName" class="input" /></label>
+        <label class="field"><span>مالك الخطر</span><input v-model="toRisk.ownerName" class="input" list="rk-people" /></label>
+        <PeopleList id="rk-people" />
         <p class="pm-muted">يُسجل بنفس الأثر والاحتمالية، ثم تُكمل تقييم الضوابط والمعالجة من صفحة الخطر.</p>
         <div class="modal-actions"><button class="btn btn-primary">نقل للسجل</button><button type="button" class="btn" @click="toRisk.show = false">إلغاء</button></div>
       </form>

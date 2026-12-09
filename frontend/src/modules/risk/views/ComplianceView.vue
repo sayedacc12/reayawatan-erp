@@ -7,6 +7,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import { EFFECTIVENESS, fmtDate, FREQUENCIES, loadConfig, loadLookups, P, RESULTS, todayStr, type Lookups, type RiskConfig } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -134,7 +135,8 @@ const gap = computed(() => asm.result === 'partial' || asm.result === 'non_compl
         <div class="rk-fields">
           <label class="field"><span>الجهة أو المرجع</span><input v-model="form.authority" class="input" list="rk-auth" /></label>
           <label class="field"><span>رقم المادة أو البند</span><input v-model="form.reference" class="input" /></label>
-          <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" /></label>
+          <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" list="rk-people" /></label>
+          <PeopleList id="rk-people" />
           <label class="field"><span>دورية التقييم</span><select v-model="form.frequency" class="input"><option v-for="(l, k) in FREQUENCIES" :key="k" :value="k">{{ l }}</option></select></label>
           <label class="field"><span>التقييم القادم</span><input v-model="form.nextDueDate" type="date" class="input" /></label>
           <label class="field"><span>خطر عدم الامتثال</span><select v-model="form.riskId" class="input"><option value="">—</option><option v-for="r in lk?.risks" :key="r.id" :value="r.id">{{ r.code }} — {{ r.title }}</option></select></label>

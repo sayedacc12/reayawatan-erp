@@ -14,11 +14,14 @@ export interface Stage { name: string; roleId: string | null }
 export interface RiskConfig {
   likelihood: ScaleLevel[]; impact: ScaleLevel[]; levels: Level[]; appetite: number; categories: { code: string; name: string }[];
   changeTypes: { code: string; name: string }[]; authorities: string[]; workflows: Record<string, Stage[]>;
+  /** دليل الموظفين لاختيار المالكين (لمن ليس له حساب في النظام) */
+  people: Person[];
 }
+export interface Person { no: string | null; name: string; jobTitle: string | null; unit: string | null }
 export interface ConfigPayload { config: RiskConfig; defaults: RiskConfig; processes: Record<string, string>; pestel: { code: string; name: string }[]; swot: { code: string; name: string }[] }
 export interface WfLog { action: string; stage: string | null; byName: string; at: string; note: string | null }
 export interface WfFields { status: string; stageName: string | null; stages: string[]; canDecide: boolean; approvals: WfLog[]; revision: number; stageIndex: number | null }
-export interface Lookups { units: { id: string; name: string; level: number }[]; users: { id: string; fullName: string }[]; roles: { id: string; name: string }[]; risks: { id: string; code: string; title: string; residualScore: number; riskState: string }[] }
+export interface Lookups { units: { id: string; name: string; level: number }[]; users: { id: string; fullName: string }[]; roles: { id: string; name: string }[]; people: Person[]; risks: { id: string; code: string; title: string; residualScore: number; riskState: string }[] }
 
 /** الإعدادات تُحمّل مرة وتُشارك بين الشاشات */
 const cfgCache = ref<ConfigPayload | null>(null);
@@ -27,6 +30,9 @@ export async function loadConfig(force = false) {
   return cfgCache.value;
 }
 export const loadLookups = () => api<Lookups>('/risk/lookups');
+
+/** وصف الموظف في قائمة اختيار المالك: المسمى والإدارة */
+export const personHint = (p: Person) => [p.jobTitle, p.unit].filter(Boolean).join(' · ');
 
 export function levelOf(cfg: RiskConfig, score: number): Level {
   const sorted = [...cfg.levels].sort((a, b) => b.min - a.min);

@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { ar, org, selectFilter } from '../../core/reports/report-helpers';
+import { ar, dynamicFilter, org, selectFilter } from '../../core/reports/report-helpers';
 import { ReportDefinition } from '../../core/reports/report.types';
 import { ReportsRegistry } from '../../core/reports/reports.registry';
 import { RiskChange, RiskControl, RiskItem, RiskObligation } from './entities/risk.entity';
@@ -21,6 +21,7 @@ const PHASE: Record<string, string> = { request: 'طلب', implementing: 'قيد
 const PRIORITY: Record<string, string> = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية', urgent: 'عاجلة' };
 const CLASS: Record<string, string> = { standard: 'قياسي', normal: 'عادي', emergency: 'طارئ' };
 const yes = (b: unknown) => (b ? 'نعم' : null);
+const NO_OWNER = '__none__';
 
 /** تقارير المخاطر والالتزام والتغيير والاستمرارية في البنية الموحدة */
 @Injectable()
@@ -33,7 +34,11 @@ export class RiskReports implements OnModuleInit {
     const defs: ReportDefinition[] = [
       {
         ...base, code: 'risk.register', category: 'المخاطر', title: 'سجل المخاطر', description: 'كل المخاطر مع الدرجة الأصلية والمتبقية والمعالجة والمالك، مرتبة حسب الدرجة المتبقية',
-        filters: [selectFilter('state', 'حالة الخطر', STATE), selectFilter('source', 'المصدر', SOURCE)], link: '/risk/register/{id}', orientation: 'landscape',
+        filters: [
+          selectFilter('state', 'حالة الخطر', STATE), selectFilter('source', 'المصدر', SOURCE),
+          dynamicFilter('owner', 'مالك الخطر', (u) => this.ownerOptions(u.organizationId)),
+        ],
+        link: '/risk/register/{id}', orientation: 'landscape',
         columns: [
           { key: 'code', label: 'الرمز' }, { key: 'title', label: 'الخطر' }, { key: 'category', label: 'الفئة' }, { key: 'source', label: 'المصدر' },
           { key: 'unitName', label: 'الوحدة' }, { key: 'ownerName', label: 'المالك' }, { key: 'inherentScore', label: 'الأصلية', type: 'number' },
@@ -45,7 +50,9 @@ export class RiskReports implements OnModuleInit {
           const cfg = await this.core.config(o);
           const cat = new Map(cfg.categories.map((c) => [c.code, c.name]));
           const rows = await this.db.getRepository(RiskItem).find({ where: { organizationId: o }, order: { residualScore: 'DESC', code: 'ASC' } });
-          return rows.filter((r) => r.status !== 'rejected' && (!f.state || r.riskState === f.state) && (!f.source || r.source === f.source)).map((r) => ({
+          const owner = (r: RiskItem) => (r.ownerName ?? '').trim().replace(/\s+/g, ' ');
+          const ownerOk = (r: RiskItem) => !f.owner || (f.owner === NO_OWNER ? !owner(r) : owner(r) === f.owner);
+          return rows.filter((r) => r.status !== 'rejected' && (!f.state || r.riskState === f.state) && (!f.source || r.source === f.source) && ownerOk(r)).map((r) => ({
             id: r.id, code: r.code, title: r.title, category: cat.get(r.category) ?? r.category, source: ar(SOURCE, r.source), unitName: r.unitName, ownerName: r.ownerName,
             inherentScore: r.inherentScore, residualScore: r.residualScore, level: levelOf(cfg, r.residualScore).name, treatment: ar(TREATMENT, r.treatment),
             state: ar(STATE, r.riskState), nextReviewDate: r.nextReviewDate,
@@ -160,5 +167,14 @@ export class RiskReports implements OnModuleInit {
       },
     ];
     this.registry.register(defs);
+  }
+
+  /** ملاك المخاطر المسجلون فعلًا في سجل الجمعية (مع عدد مخاطر كل مالك)، وخيار «بدون مالك» */
+  private async ownerOptions(org: string) {
+    const rows: { name: string; n: number }[] = await this.db.query(
+      `SELECT regexp_replace(btrim(owner_name), '\\s+', ' ', 'g') AS name, COUNT(*)::int AS n FROM risk_register
+       WHERE organization_id = $1 AND status <> 'rejected' AND owner_name IS NOT NULL AND btrim(owner_name) <> ''
+       GROUP BY 1 ORDER BY 1`, [org]);
+    return [...rows.map((r) => ({ value: r.name, label: `${r.name} (${r.n})` })), { value: NO_OWNER, label: 'بدون مالك' }];
   }
 }

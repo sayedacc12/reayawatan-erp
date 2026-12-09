@@ -127,7 +127,26 @@ export class RiskCore {
       this.db.query('SELECT id, full_name AS "fullName" FROM users WHERE organization_id = $1 AND is_active ORDER BY full_name', [org]),
       this.db.query('SELECT id, name FROM roles WHERE organization_id = $1 ORDER BY name', [org]),
     ]);
-    return { units, users, roles };
+    // أسماء المالكين المقترحة: مستخدمو النظام، ثم موظفو الموارد البشرية النشطون، ثم دليل الموظفين في الإعدادات (دون تكرار الاسم)
+    const [staff, cfg] = await Promise.all([
+      this.db.query(
+        `SELECT e.employee_no::text AS no, e.full_name AS name, j.title AS "jobTitle", u.name AS unit FROM hr_employees e
+         LEFT JOIN hr_jobs j ON j.id = e.job_id LEFT JOIN hr_units u ON u.id = e.unit_id
+         WHERE e.organization_id = $1 AND e.status = 'active' ORDER BY e.full_name`, [org]).catch(() => []),
+      this.config(org),
+    ]);
+    const people: { name: string; jobTitle: string | null; unit: string | null; no: string | null }[] = [];
+    const seen = new Set<string>();
+    const add = (p: { name: string; jobTitle?: string | null; unit?: string | null; no?: string | null }) => {
+      const key = p.name.trim().replace(/\s+/g, ' ');
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      people.push({ name: key, jobTitle: p.jobTitle ?? null, unit: p.unit ?? null, no: p.no ?? null });
+    };
+    for (const u of users as { fullName: string; jobTitle?: string | null }[]) add({ name: u.fullName, jobTitle: u.jobTitle ?? null });
+    for (const e of staff as { no: string; name: string; jobTitle: string | null; unit: string | null }[]) add(e);
+    for (const p of cfg.people ?? []) add(p);
+    return { units, users, roles, people };
   }
 
   async unitName(org: string, unitId: string | null | undefined, em: EntityManager = this.db.manager) {

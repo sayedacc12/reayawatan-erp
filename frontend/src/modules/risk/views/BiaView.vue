@@ -8,6 +8,7 @@ import { useToast } from '../../../stores/toast';
 import RiskPicker from '../components/RiskPicker.vue';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import { BIA_IMPACTS, DEP_KINDS, hours, loadLookups, P, type Lookups } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -67,7 +68,8 @@ async function save() {
           <label class="field"><span>النشاط</span><input v-model="form.activity" class="input" /></label>
           <div class="rk-fields">
             <label class="field"><span>الجهة</span><select v-model="form.unitName" class="input"><option value="">—</option><option v-for="u in lk?.units" :key="u.id" :value="u.name">{{ u.name }}</option></select></label>
-            <label class="field"><span>المسؤول</span><input v-model="form.ownerName" class="input" /></label>
+            <label class="field"><span>المسؤول</span><input v-model="form.ownerName" class="input" list="rk-people" /></label>
+            <PeopleList id="rk-people" />
           </div>
           <label class="field"><span>الوصف</span><textarea v-model="form.description" class="input" rows="2" /></label>
           <div class="rk-sec">أثر التوقف (1 ضئيل إلى 5 جسيم)</div>

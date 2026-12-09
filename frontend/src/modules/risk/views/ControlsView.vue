@@ -6,6 +6,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import RiskPicker from '../components/RiskPicker.vue';
 import { CONTROL_TYPES, EFFECTIVENESS, fmtDate, FREQUENCIES, loadLookups, P, type Lookups } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -75,7 +76,8 @@ async function remove() {
           <div class="rk-fields">
             <label class="field"><span>النوع</span><select v-model="form.type" class="input"><option v-for="(l, k) in CONTROL_TYPES" :key="k" :value="k">{{ l }}</option></select></label>
             <label class="field"><span>الدورية</span><select v-model="form.frequency" class="input"><option v-for="(l, k) in FREQUENCIES" :key="k" :value="k">{{ l }}</option></select></label>
-            <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" /></label>
+            <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" list="rk-people" /></label>
+            <PeopleList id="rk-people" />
             <label class="field" style="justify-content: end"><span class="check"><input v-model="form.automated" type="checkbox" /> ضابط آلي (في النظام)</span></label>
           </div>
           <label class="field"><span>الوصف</span><textarea v-model="form.description" class="input" rows="2" /></label>
