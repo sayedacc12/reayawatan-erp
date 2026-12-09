@@ -3,7 +3,7 @@ import { randomBytes, randomInt } from 'crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { OrgUser } from '../../core/auth/decorators';
 import { FileStore } from '../../core/files/file-store.service';
-import { mailLayout, orgOrigin } from '../../core/mail/mail-templates';
+import { mailLayout, publicOrigin } from '../../core/mail/mail-templates';
 import { MailService } from '../../core/mail/mail.service';
 import { MessagingService } from '../../core/messaging/messaging.service';
 import { MtgAgendaItem, MtgAttendee, MtgBody, MtgInviteView, MtgMeeting } from './entities/meetings.entity';
@@ -51,7 +51,8 @@ export class MeetingInvitees {
     const out = new Map<string, string>();
     if (!attendeeIds.length) return out;
     const exp = await this.expiry(m.organizationId, m, em);
-    const origin = await orgOrigin(em, m.organizationId);
+    // نظام شركة واحدة: الروابط على دومين النظام نفسه
+    const origin = publicOrigin() ?? '';
     // من له حساب في النظام يدخل من حسابه (مع التحقق بخطوتين)، فلا يُصدر له رابط يتجاوز الدخول
     const eligible = new Set((await em.getRepository(MtgAttendee).find({ where: { meetingId: m.id, organizationId: m.organizationId }, select: { id: true, userId: true } }))
       .filter((a) => !a.userId).map((a) => a.id));

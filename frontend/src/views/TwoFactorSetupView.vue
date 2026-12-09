@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import { appHome } from '../site/domain';
 import BrandMark from '../components/BrandMark.vue';
 import TwoFactorPanel from '../components/TwoFactorPanel.vue';
 import { loginPath, useSession } from '../stores/session';
@@ -11,7 +10,7 @@ const router = useRouter();
 
 async function done() {
   await session.refresh();
-  router.replace(appHome());
+  router.replace('/home');
 }
 
 function logout() {

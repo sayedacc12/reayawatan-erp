@@ -23,6 +23,10 @@ const STATEMENT_COLUMNS = [
   { key: 'credit', label: 'دائن', type: 'money' as const, total: true }, { key: 'balance', label: 'الرصيد', type: 'money' as const },
 ];
 
+/** الرقم الضريبي في المملكة: 15 رقمًا يبدأ وينتهي بالرقم 3 */
+const VAT_NO_RE = /^3\d{13}3$/;
+const VAT_STATUS_AR: Record<string, string> = { ready: 'جاهزة للخصم', review: 'تحتاج مراجعة', none: 'لا تُخصم ضريبتها' };
+
 /** تقارير النظام المالي في البنية الموحدة */
 @Injectable()
 export class AccountingReports implements OnModuleInit {
@@ -236,6 +240,52 @@ export class AccountingReports implements OnModuleInit {
             documentDate: r.document_date, entryNo: r.entry_no, typeLabel: labels[r.voucher_type as string] ?? r.voucher_type, account: r.account,
             analytic: r.analytic, partnerName: r.partner_name, label: r.label, debit: r.debit || null, credit: r.credit || null,
           }));
+        },
+      },
+      {
+        ...base, code: 'accounting.vatRefund', category: 'الضريبة', title: 'ضريبة المشتريات القابلة للخصم',
+        description: 'فواتير الموردين المعتمدة في الفترة بالرقم الضريبي للمورد والمبلغ قبل الضريبة والضريبة، مصنفة لإقرار ضريبة القيمة المضافة',
+        filters: [...periodFilters('الفاتورة')],
+        orientation: 'landscape',
+        columns: [
+          { key: 'invoiceDate', label: 'تاريخ الفاتورة', type: 'date' }, { key: 'supplierInvoiceNo', label: 'رقم فاتورة المورد' },
+          { key: 'supplierName', label: 'المورد' }, { key: 'vatNumber', label: 'الرقم الضريبي' },
+          { key: 'reference', label: 'المرجع' }, { key: 'subtotal', label: 'قبل الضريبة', type: 'money', total: true },
+          { key: 'vat', label: 'الضريبة', type: 'money', total: true }, { key: 'total', label: 'الإجمالي', type: 'money', total: true },
+          { key: 'statusLabel', label: 'الحالة' }, { key: 'check', label: 'تنبيه' },
+        ],
+        run: async (u, f) => {
+          // إشعار الدائن يُعرض بالسالب ليُطرح من ضريبة الفترة
+          const rows: Record<string, unknown>[] = await this.db.query(
+            `SELECT to_char(i.invoice_date, 'YYYY-MM-DD') AS invoice_date, i.supplier_invoice_no, s.name AS supplier_name, s.vat_number,
+                    'INV-' || i.invoice_no AS reference,
+                    (CASE WHEN i.kind = 'credit_note' THEN -1 ELSE 1 END) * i.subtotal AS subtotal,
+                    (CASE WHEN i.kind = 'credit_note' THEN -1 ELSE 1 END) * i.vat AS vat,
+                    (CASE WHEN i.kind = 'credit_note' THEN -1 ELSE 1 END) * i.total AS total
+               FROM pr_invoices i JOIN pr_suppliers s ON s.id = i.supplier_id AND s.organization_id = i.organization_id
+              WHERE i.organization_id = $1 AND i.status IN ('approved', 'posted', 'partial', 'paid') AND i.invoice_date BETWEEN $2 AND $3
+              ORDER BY i.invoice_date, s.name
+              LIMIT $4`,
+            [org(u).organizationId, f.from, f.to, REPORT_QUERY_LIMIT],
+          );
+          // تصنيف كل فاتورة: جاهزة للخصم، أو تحتاج مراجعة، أو لا تُخصم ضريبتها (لا ضريبة أو لا رقم ضريبي)
+          return rows.map((r) => {
+            const subtotal = Number(r.subtotal);
+            const vat = Number(r.vat);
+            const vatNo = typeof r.vat_number === 'string' && r.vat_number.trim() ? r.vat_number.trim() : null;
+            const issues = [
+              vatNo && !VAT_NO_RE.test(vatNo) ? 'صيغة الرقم الضريبي غير صحيحة' : null,
+              vat !== 0 && Math.abs(Math.abs(vat) - Math.abs(subtotal) * 0.15) > 1 ? 'الضريبة ليست 15% من المبلغ' : null,
+            ].filter((x): x is string => !!x);
+            const deductible = vat !== 0 && !!vatNo;
+            const status = !deductible ? 'none' : issues.length ? 'review' : 'ready';
+            const reason = vat === 0 ? 'فاتورة بلا ضريبة' : !vatNo ? 'المورد غير مسجل في الضريبة' : null;
+            return {
+              invoiceDate: r.invoice_date, month: String(r.invoice_date ?? '').slice(0, 7), supplierInvoiceNo: r.supplier_invoice_no, supplierName: r.supplier_name,
+              vatNumber: vatNo ?? 'غير مسجل', reference: r.reference, subtotal, vat, total: Number(r.total), status, statusLabel: VAT_STATUS_AR[status],
+              check: [...issues, ...(reason ? [reason] : [])].join('، ') || null,
+            };
+          });
         },
       },
       {

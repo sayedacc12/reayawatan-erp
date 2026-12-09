@@ -90,7 +90,7 @@ const addToCalendar = () => {
   <div class="ms">
     <div class="glow" aria-hidden="true"><span /><span /></div>
     <main class="wrap">
-      <header class="top"><BrandMark :size="30" /><b>{{ v?.organization || 'سنابل' }}</b></header>
+      <header class="top"><BrandMark :size="30" /><b>{{ v?.organization || 'رعاية وطن' }}</b></header>
       <div v-if="!v && error" class="card box">{{ error }}</div>
 
       <div v-else-if="v?.needCode" class="card box">

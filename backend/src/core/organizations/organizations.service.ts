@@ -139,7 +139,7 @@ export class OrganizationsService {
   /** مدير جمعية فقد جواله: إلغاء التحقق بخطوتين وأجهزته الموثوقة من إدارة المنصة */
   async resetAdminTwoFactor(organizationId: string, userId: string, by: { id: string; name: string }, client: ClientInfo) {
     const user = await this.db.getRepository(User).findOne({ where: { id: userId, organizationId, isSuperadmin: true } });
-    if (!user) throw new NotFoundException('حساب مدير النظام غير موجود في هذه الجمعية');
+    if (!user) throw new NotFoundException('حساب مدير النظام غير موجود في هذه الشركة');
     return this.twoFactor.adminReset(user.id, by, client);
   }
 

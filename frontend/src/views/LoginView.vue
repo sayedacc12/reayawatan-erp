@@ -67,7 +67,7 @@ function spotlight(e: PointerEvent) {
 }
 
 // نسيت كلمة المرور: الطلب يصل لمدير النظام في الشركة (أو لمالك المنصة) ليسلّم كلمة مؤقتة
-const mode = ref<'login' | 'forgot'>('login');
+const mode = ref<'login' | 'forgot' | 'code'>('login');
 const forgotDone = ref('');
 function setMode(m: 'login' | 'forgot') {
   mode.value = m;
