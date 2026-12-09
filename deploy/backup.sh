@@ -101,8 +101,8 @@ backup_target() { # target kind stamp
     if out="$(upload_to "$t" "$folder" "$stamp" 2>"$CONF_DIR/last-error")"; then uploaded=1; break; fi
     [ "$attempt" -lt "$UPLOAD_ATTEMPTS" ] || break
     warn "فشلت المحاولة $attempt إلى $(target_label "$t")، نعيد بعد $((RETRY_WAIT / 60)) دقيقة: $(tail -c 300 "$CONF_DIR/last-error" 2>/dev/null)"
-    rclone deletefile "$r$folder/sanabel-db-$stamp.dump" 2>/dev/null || true
-    rclone deletefile "$r$folder/sanabel-files-$stamp.tar.gz" 2>/dev/null || true
+    rclone deletefile "$r$folder/reayawatan-db-$stamp.dump" 2>/dev/null || true
+    rclone deletefile "$r$folder/reayawatan-files-$stamp.tar.gz" 2>/dev/null || true
     sleep "$RETRY_WAIT"; attempt=$((attempt + 1))
   done
   if [ "$uploaded" = 1 ]; then
@@ -335,7 +335,7 @@ cmd_setup_drive() {
   # (صلاحية drive.file فقط: الملفات التي ينشئها رعاية وطن)
   # معرّف Google خاص برعاية وطن (Client ID): يمنع فشل «تجاوز حد الطلبات» الذي يحدث مع المعرّف العام المشترك لأداة rclone
   local cid csec
-  echo "إن أنشأت معرّف Google خاصًا بسنابل (انظر deploy/BACKUP.md) فالصقه الآن، وإلا اضغط Enter."
+  echo "إن أنشأت معرّف Google خاصًا برعاية وطن (انظر deploy/BACKUP.md) فالصقه الآن، وإلا اضغط Enter."
   read -r -p "Client ID: " cid
   if [ -n "$cid" ]; then
     read -r -s -p "Client secret (لن يظهر أثناء اللصق): " csec; echo
