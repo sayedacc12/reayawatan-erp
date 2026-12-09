@@ -17,6 +17,10 @@ export const ALLOW_TEMP_PASSWORD_KEY = 'erp:allowTempPassword';
 /** مسار متاح لمن دخل بكلمة مرور مؤقتة ولم يغيّرها بعد (بياناته وتغيير كلمة المرور فقط) */
 export const AllowWithTempPassword = () => SetMetadata(ALLOW_TEMP_PASSWORD_KEY, true);
 
+export const ALLOW_TWO_FACTOR_SETUP_KEY = 'erp:allowTwoFactorSetup';
+/** مسار متاح لمن ألزمته جمعيته بالتحقق بخطوتين ولم يفعّله بعد (بياناته وخطوات التفعيل فقط) */
+export const AllowDuringTwoFactorSetup = () => SetMetadata(ALLOW_TWO_FACTOR_SETUP_KEY, true);
+
 export interface AuthUser {
   id: string;
   /** null لمدير المنصة فقط */
@@ -32,6 +36,8 @@ export interface AuthUser {
   permissions: string[];
   /** دخل بكلمة مرور مؤقتة: يغيّرها قبل استخدام النظام */
   mustChangePassword?: boolean;
+  /** جمعيته ألزمته بالتحقق بخطوتين ولم يفعّله بعد: يفعّله قبل استخدام النظام */
+  mustSetupTwoFactor?: boolean;
   /** رموز الدخول الصادرة قبل هذا الوقت مرفوضة (داخلي، لا يُرسل للواجهة) */
   sessionsValidAfter?: Date | null;
   /** الشاشات المسموحة للشركة (null = كل الشاشات) */

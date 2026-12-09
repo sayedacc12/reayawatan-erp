@@ -22,6 +22,7 @@ async function main() {
       `UPDATE users SET password_hash = $2, must_change_password = true, temp_password_expires_at = $3, sessions_valid_after = now(), is_active = true WHERE id = $1`,
       [owner.id, await bcrypt.hash(password, 12), tempExpiry()],
     );
+    await db.query(`UPDATE user_trusted_devices SET revoked_at = now(), revoked_by_name = 'الخادم' WHERE user_id = $1 AND revoked_at IS NULL`, [owner.id]);
     await db.query(
       `INSERT INTO password_resets (audience, user_id, subject_name, origin, status, issued_at, issued_by, expires_at)
        VALUES ('platform', $1, 'مالك المنصة', 'direct', 'issued', now(), 'الخادم', $2)`,

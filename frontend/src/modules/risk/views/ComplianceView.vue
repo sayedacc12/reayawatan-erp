@@ -6,7 +6,8 @@ import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import WorkflowBar from '../components/WorkflowBar.vue';
-import { EFFECTIVENESS, fmtDate, FREQUENCIES, loadConfig, loadLookups, P, RESULTS, todayStr, type Lookups, type RiskConfig } from '../lib';
+import { EFFECTIVENESS, fmtDate, FREQUENCIES, loadConfig, loadLookups, P, RESULTS, todayStr, type Lookups, type RiskConfig, formFields } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -42,7 +43,7 @@ function edit(o?: any) {
 }
 async function save() {
   try {
-    const { show: _s, id, ...json } = form;
+    const { id, ...json } = formFields(form, blank());
     const o = await api<any>(id ? `/risk/obligations/${id}` : '/risk/obligations', { method: id ? 'PATCH' : 'POST', json: { ...json, nextDueDate: json.nextDueDate || null, riskId: json.riskId || null } });
     form.show = false;
     sel.value = o;
@@ -58,7 +59,7 @@ function openAsm(a?: any) {
 }
 async function saveAsm() {
   try {
-    const { show: _s, id, ...json } = asm;
+    const { show: _s, id, ...json } = formFields(asm, { show: false, id: '', assessmentDate: '', result: '', evidence: '', gaps: '', correctiveAction: '', actionOwner: '', actionDueDate: '', actionDone: false });
     sel.value = await api(id ? `/risk/assessments/${id}` : `/risk/obligations/${sel.value.id}/assessments`, { method: id ? 'PATCH' : 'POST', json: { ...json, actionDueDate: json.actionDueDate || null } });
     asm.show = false;
     toast.success('حُفظ التقييم');
@@ -134,7 +135,8 @@ const gap = computed(() => asm.result === 'partial' || asm.result === 'non_compl
         <div class="rk-fields">
           <label class="field"><span>الجهة أو المرجع</span><input v-model="form.authority" class="input" list="rk-auth" /></label>
           <label class="field"><span>رقم المادة أو البند</span><input v-model="form.reference" class="input" /></label>
-          <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" /></label>
+          <label class="field"><span>المالك</span><input v-model="form.ownerName" class="input" list="rk-people" /></label>
+          <PeopleList id="rk-people" />
           <label class="field"><span>دورية التقييم</span><select v-model="form.frequency" class="input"><option v-for="(l, k) in FREQUENCIES" :key="k" :value="k">{{ l }}</option></select></label>
           <label class="field"><span>التقييم القادم</span><input v-model="form.nextDueDate" type="date" class="input" /></label>
           <label class="field"><span>خطر عدم الامتثال</span><select v-model="form.riskId" class="input"><option value="">—</option><option v-for="r in lk?.risks" :key="r.id" :value="r.id">{{ r.code }} — {{ r.title }}</option></select></label>

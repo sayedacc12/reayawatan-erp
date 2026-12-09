@@ -35,6 +35,16 @@ export class RiskSeed {
   async run(team: DemoTeam) {
     const { admin, finance, projectsManager, caseManager, fundraiser, quality } = team;
     const year = Number(daysAgo(0).slice(0, 4));
+    // دليل موظفين بلا حسابات دخول يظهرون في اختيار ملاك المخاطر (مع المستخدمين وموظفي الموارد البشرية)
+    const { config } = await this.core.getConfig(admin);
+    await this.core.saveConfig(admin, {
+      ...config,
+      people: [
+        { no: '901', name: 'سعد عبدالله القحطاني', jobTitle: 'أمين مستودع', unit: 'الخدمات المساندة' },
+        { no: '902', name: 'نورة محمد العتيبي', jobTitle: 'منسقة متطوعين', unit: 'التطوع' },
+        { no: '903', name: 'فهد سالم الدوسري', jobTitle: 'سائق', unit: 'الخدمات المساندة' },
+      ],
+    });
     const lk = await this.core.lookups(admin);
     const unit = (name: string) => (lk.units as { id: string; name: string }[]).find((u) => u.name === name)?.id ?? null;
 

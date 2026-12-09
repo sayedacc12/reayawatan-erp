@@ -11,6 +11,7 @@ import { deletionNotice, loginDeletionText } from '../lifecycle/lifecycle-rules'
 import { AuthUser } from './decorators';
 import { PasswordResetService } from './password-reset.service';
 import { PermissionResolver } from './permission-resolver.service';
+import { ClientInfo, TwoFactorService } from './two-factor.service';
 
 // يستخدم عند عدم وجود المستخدم حتى يأخذ الرفض نفس الوقت تقريبًا
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 10);
@@ -24,6 +25,7 @@ export class AuthService {
     private readonly resolver: PermissionResolver,
     private readonly catalog: ModuleCatalogService,
     private readonly resets: PasswordResetService,
+    private readonly twoFactor: TwoFactorService,
   ) {}
 
   /**
@@ -31,7 +33,7 @@ export class AuthService {
    * كل جمعية لها صفحة دخول خاصة (organization = slug)، وموظفوها يدخلون منها فقط.
    * الدخول بدون جمعية لمدير المنصة فقط.
    */
-  async login(login: string, password: string, orgSlug?: string) {
+  async login(login: string, password: string, orgSlug?: string, opts: { deviceTokens?: string[]; client?: ClientInfo } = {}) {
     const fail = () => new UnauthorizedException('بيانات الدخول أو كلمة المرور غير صحيحة');
     // وضع الشركة الواحدة: الدخول بلا رابط منشأة يعني منشأة الشركة
     const slug = orgSlug || companySlug() || undefined;
@@ -68,10 +70,37 @@ export class AuthService {
     if (!(await this.resolver.resolve(user.id))) {
       throw new UnauthorizedException('الحساب أو الشركة موقوف، تواصل مع الإدارة');
     }
-    await this.users.update(user.id, { lastLoginAt: new Date() });
+    // التحقق بخطوتين (لمن فعّله فقط): كلمة المرور صحيحة، ويبقى الرمز قبل إصدار الجلسة
+    const challenge = await this.twoFactor.challengeFor(user, opts.deviceTokens, opts.client ?? {});
+    if (challenge) return { twoFactor: challenge };
+    return this.issue(user.id, opts.client ?? {});
+  }
+
+  /** الخطوة الثانية: الرمز من التطبيق أو الرسالة أو رمز استعادة، ثم تصدر الجلسة */
+  async loginTwoFactor(token: string, code: string, remember: boolean, client: ClientInfo) {
+    const done = await this.twoFactor.completeLogin(token, code, remember, client);
+    // يُعاد التحقق من أن الحساب والجمعية ما زالا نشطين (قد يتغير ذلك خلال دقائق الإدخال)
+    if (!(await this.resolver.resolve(done.userId))) {
+      throw new UnauthorizedException('الحساب أو الشركة موقوف، تواصل مع الإدارة');
+    }
+    const user = await this.users.findOne({ where: { id: done.userId }, select: { id: true, mustChangePassword: true, tempPasswordExpiresAt: true } });
+    if (user?.mustChangePassword && user.tempPasswordExpiresAt && user.tempPasswordExpiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedException('انتهت صلاحية كلمة المرور المؤقتة. اطلب كلمة جديدة من «نسيت كلمة المرور؟»');
+    }
+    const session = await this.issue(done.userId, client);
+    return { ...session, deviceToken: done.deviceToken, usedRecovery: done.usedRecovery };
+  }
+
+  resendTwoFactor(token: string) {
+    return this.twoFactor.resendLogin(token);
+  }
+
+  private async issue(userId: string, client: ClientInfo) {
+    await this.users.update(userId, { lastLoginAt: new Date() });
+    await this.twoFactor.log(userId, 'login', { client });
     // ts بالملي ثانية: يميّز الجلسات التي سبقت إصدار كلمة مؤقتة ولو في نفس الثانية
-    const accessToken = await this.jwt.signAsync({ sub: user.id, ts: Date.now() });
-    return { accessToken, ...(await this.session(user.id)) };
+    const accessToken = await this.jwt.signAsync({ sub: userId, ts: Date.now() });
+    return { accessToken, ...(await this.session(userId)) };
   }
 
   async organizationLogin(slug: string) {
@@ -112,6 +141,7 @@ export class AuthService {
     }
     await this.users.update(user.id, { passwordHash: await bcrypt.hash(next, 12), mustChangePassword: false, tempPasswordExpiresAt: null });
     if (user.mustChangePassword) await this.resets.completeForUser(user.id);
+    await this.twoFactor.revokeDevicesAfterPasswordChange(user.id);
   }
 
   /** «نسيت كلمة المرور»: الرد واحد دائمًا حتى لا يكشف وجود الحساب */

@@ -7,7 +7,9 @@ import { EntityManager } from 'typeorm';
  */
 
 /** جداول لا تُمس أبدًا: اشتراك الشركة وعقودها ووحداتها وتذاكر الدعم الفني مع المنصة */
-export const PROTECTED_TABLES = new Set(['organization_sample_data', 'organization_closures', 'organization_modules', 'subscription_applications', 'subscription_contracts', 'support_tickets']);
+export const PROTECTED_TABLES = new Set(['organization_sample_data', 'organization_closures', 'organization_modules', 'subscription_applications', 'subscription_contracts', 'support_tickets',
+  // سياسة التحقق بخطوتين أمنية: لا تُمسح عند تحويل التجربة (تُحذف مع الشركة أو المستخدم بالعلاقة)
+  'org_two_factor_policy', 'user_two_factor_required']);
 
 /** جداول يُحذف منها التجريبي فقط ويبقى ما أنشأته الشركة بنفسها (حسابات الموظفين وأدوارهم) */
 export const PEOPLE_TABLES = new Set(['users', 'roles']);

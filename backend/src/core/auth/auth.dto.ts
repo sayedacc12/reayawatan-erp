@@ -1,4 +1,4 @@
-import { IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { IsStrongPassword } from '../validation';
 
 export class LoginDto {
@@ -25,6 +25,14 @@ export class LoginDto {
   @IsString()
   @MaxLength(64)
   organization?: string;
+
+  /** رموز الأجهزة الموثوقة المحفوظة في هذا المتصفح (لتخطي رمز التحقق بخطوتين فيها) */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  deviceTokens?: string[];
 }
 
 export class ChangePasswordDto {
@@ -48,4 +56,83 @@ export class ForgotPasswordDto {
   @IsString()
   @MaxLength(64)
   organization?: string;
+}
+
+/** الخطوة الثانية من الدخول */
+export class LoginTwoFactorDto {
+  @IsString()
+  @MinLength(20)
+  @MaxLength(2000)
+  token!: string;
+
+  @IsString({ message: 'اكتب الرمز' })
+  @MinLength(1, { message: 'اكتب الرمز' })
+  @MaxLength(20)
+  code!: string;
+
+  /** تذكّر هذا الجهاز 30 يومًا */
+  @IsOptional()
+  @IsBoolean()
+  remember?: boolean;
+}
+
+export class TwoFactorTokenDto {
+  @IsString()
+  @MinLength(20)
+  @MaxLength(2000)
+  token!: string;
+}
+
+export class TwoFactorSetupDto {
+  @IsIn(['totp', 'sms'], { message: 'اختر طريقة التحقق' })
+  method!: 'totp' | 'sms';
+
+  @IsString()
+  @MinLength(1, { message: 'كلمة المرور مطلوبة' })
+  @MaxLength(200)
+  password!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  phone?: string;
+}
+
+export class TwoFactorCodeDto {
+  @IsString({ message: 'اكتب الرمز' })
+  @MinLength(1, { message: 'اكتب الرمز' })
+  @MaxLength(20)
+  code!: string;
+}
+
+/** تأكيد التفعيل: رمز التطبيق أو الرسالة، ورمز البريد */
+export class TwoFactorEnableDto {
+  @IsString({ message: 'اكتب الرمز' })
+  @MinLength(1, { message: 'اكتب الرمز' })
+  @MaxLength(20)
+  code!: string;
+
+  @IsString({ message: 'اكتب الرمز المرسل إلى بريدك' })
+  @MinLength(1, { message: 'اكتب الرمز المرسل إلى بريدك' })
+  @MaxLength(20)
+  emailCode!: string;
+}
+
+export class TwoFactorDisableDto {
+  @IsString()
+  @MinLength(1, { message: 'كلمة المرور مطلوبة' })
+  @MaxLength(200)
+  password!: string;
+
+  @IsString({ message: 'اكتب الرمز أو رمز استعادة' })
+  @MinLength(1, { message: 'اكتب الرمز أو رمز استعادة' })
+  @MaxLength(20)
+  code!: string;
+}
+
+export class TwoFactorPasswordDto {
+  @IsString()
+  @MinLength(1, { message: 'كلمة المرور مطلوبة' })
+  @MaxLength(200)
+  password!: string;
 }

@@ -86,6 +86,27 @@ describe('Risk, change and compliance', () => {
     expect(saved.body.config.workflows.risk).toHaveLength(1);
   });
 
+  it('staff directory for picking owners without system accounts', async () => {
+    const { body: { config: cfg } } = await http.get(`${R}/config`).set(as(admin)).expect(200);
+    expect(cfg.people).toEqual([]);
+    // رقم وظيفي مكرر واسم فارغ مرفوضان
+    await http.put(`${R}/config`).set(as(admin)).send({ config: { ...cfg, people: [{ no: '1', name: 'أ' }, { no: '1', name: 'ب' }] } }).expect(400);
+    await http.put(`${R}/config`).set(as(admin)).send({ config: { ...cfg, people: [{ no: '2', name: '  ' }] } }).expect(400);
+    const people = [
+      { no: '1001', name: ' مدير   الخدمات ', jobTitle: 'مدير إدارة', unit: 'الخدمات' },
+      { no: 1002, name: 'محاسب الجمعية', jobTitle: null, unit: null },
+    ];
+    const saved = await http.put(`${R}/config`).set(as(admin)).send({ config: { ...cfg, people } }).expect(200);
+    expect(saved.body.config.people[0]).toEqual({ no: '1001', name: 'مدير الخدمات', jobTitle: 'مدير إدارة', unit: 'الخدمات' });
+    expect(saved.body.config.people[1].no).toBe('1002');
+    // الاختيار: مستخدمو النظام ثم الدليل، دون تكرار الاسم
+    const lk = (await http.get(`${R}/lookups`).set(as(clerk)).expect(200)).body;
+    const names = lk.people.map((p: { name: string }) => p.name);
+    expect(names).toEqual(expect.arrayContaining(['مدير الخدمات', 'محاسب الجمعية', ...lk.users.map((u: { fullName: string }) => u.fullName)]));
+    expect(new Set(names).size).toBe(names.length);
+    expect(lk.people.find((p: { name: string }) => p.name === 'مدير الخدمات')).toMatchObject({ jobTitle: 'مدير إدارة', unit: 'الخدمات', no: '1001' });
+  });
+
   const risk = (over: Record<string, unknown> = {}) => ({
     title: 'انخفاض التبرعات', source: 'external', category: 'financial', ownerName: 'مدير تنمية الموارد', unitId: ids.unit,
     inherentLikelihood: 4, inherentImpact: 4, residualLikelihood: 3, residualImpact: 4, treatment: 'reduce',
@@ -146,6 +167,29 @@ describe('Risk, change and compliance', () => {
       strategies: [{ type: 'SO', text: 'استثمار السمعة في حملات جديدة' }],
     }).expect(201);
     await http.post(`${R}/analyses/${swot.body.id}/to-risk`).set(as(admin)).send({ itemId: swot.body.items[0].id, category: 'strategic' }).expect(400);
+  });
+
+  it('editing a risk sends the form fields only (the full record is rejected)', async () => {
+    const full = (await http.get(`${R}/risks/${ids.risk2}`).set(as(admin)).expect(200)).body;
+    // نفس حقول نموذج صفحة الخطر في الواجهة (blank في RiskView.vue)
+    const keys = ['title', 'description', 'source', 'category', 'productName', 'unitId', 'ownerName', 'causes', 'consequences', 'inherentLikelihood', 'inherentImpact',
+      'residualLikelihood', 'residualImpact', 'targetScore', 'treatment', 'treatmentNote', 'actions', 'kris', 'riskState', 'identifiedDate'];
+    await http.patch(`${R}/risks/${ids.risk2}`).set(as(admin)).send(full).expect(400);
+    const form = Object.fromEntries(keys.map((k) => [k, full[k]]));
+    const saved = await http.patch(`${R}/risks/${ids.risk2}`).set(as(admin)).send({ ...form, ownerName: null, causes: 'سبب مضاف بعد التعديل' }).expect(200);
+    expect(saved.body.causes).toBe('سبب مضاف بعد التعديل');
+  });
+
+  it('risk register report filters by risk owner', async () => {
+    const def = (await http.get('/api/reports/def/risk.register').set(as(admin)).expect(200)).body;
+    const owner = def.filters.find((f: { key: string }) => f.key === 'owner');
+    expect(owner.options).toEqual([{ value: 'مدير تنمية الموارد', label: 'مدير تنمية الموارد (1)' }, { value: '__none__', label: 'بدون مالك' }]);
+    const run = async (q: Record<string, string>) => (await http.get('/api/reports/run/risk.register').query(q).set(as(admin)).expect(200)).body.rows as { id: string }[];
+    expect((await run({})).map((r) => r.id).sort()).toEqual([ids.risk, ids.risk2].sort());
+    expect((await run({ owner: 'مدير تنمية الموارد' })).map((r) => r.id)).toEqual([ids.risk]);
+    expect((await run({ owner: '__none__' })).map((r) => r.id)).toEqual([ids.risk2]);
+    // اسم ليس من ملاك السجل يُرفض كأي قيمة خارج قائمة الفلتر
+    await http.get('/api/reports/run/risk.register').query({ owner: 'غير موجود' }).set(as(admin)).expect(400);
   });
 
   it('controls linked to risks', async () => {

@@ -6,6 +6,11 @@
 export interface ScaleLevel { value: number; name: string; description: string }
 export interface RiskLevel { key: string; name: string; min: number; color: string; action: string; reviewDays: number }
 export interface WfStage { name: string; roleId: string | null }
+/**
+ * موظف في دليل المالكين: يظهر في اختيار مالك الخطر ومالك الإجراء والضابط وإن لم يكن له حساب في النظام
+ * (للجمعيات التي لا تستخدم نظام الموارد البشرية). no: الرقم الوظيفي في الجمعية إن وُجد.
+ */
+export interface RiskPerson { no: string | null; name: string; jobTitle: string | null; unit: string | null }
 export const WF_PROCESSES = ['risk', 'analysis', 'change', 'compliance', 'continuity', 'crisis', 'procedure'] as const;
 export type WfProcess = (typeof WF_PROCESSES)[number];
 
@@ -20,6 +25,8 @@ export interface RiskConfig {
   changeTypes: { code: string; name: string }[];
   authorities: string[];
   workflows: Record<WfProcess, WfStage[]>;
+  /** دليل الموظفين لاختيار المالكين (يُضاف لمستخدمي النظام وموظفي الموارد البشرية في الاختيار) */
+  people: RiskPerson[];
 }
 
 export const PROCESS_NAMES: Record<WfProcess, string> = {
@@ -74,6 +81,7 @@ export function defaultConfig(): RiskConfig {
       crisis: [{ name: 'اعتماد المدير التنفيذي', roleId: null }],
       procedure: [{ name: 'مراجعة الحوكمة والجودة', roleId: null }, { name: 'اعتماد المدير التنفيذي', roleId: null }],
     },
+    people: [],
   };
 }
 

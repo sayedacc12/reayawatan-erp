@@ -21,6 +21,7 @@ export const router = createRouter({
     ...volunteersPublicRoutes,
     // استبانة قياس الرضا العامة (نظام الجودة)
     { path: '/minutes/sign/:token', component: () => import('./modules/meetings/public/MinutesSignView.vue'), meta: { open: true, title: 'توقيع محضر' } },
+    { path: '/meetings/invite/:token', component: () => import('./modules/meetings/public/InviteView.vue'), meta: { open: true, title: 'دعوة اجتماع' } },
     { path: '/minutes/verify/:code', component: () => import('./modules/meetings/public/MinutesVerifyView.vue'), meta: { open: true, title: 'التحقق من محضر' } },
     { path: '/survey/:token', component: () => import('./views/PublicSurveyView.vue'), meta: { open: true, title: 'استبانة رضا' } },
     // صفحات عضوية الجمعية العمومية العامة: التقديم والسداد والتحقق من البطاقة
@@ -105,6 +106,9 @@ router.beforeEach(async (to) => {
   if (!session.isLoggedIn) return { path: loginPath(), query: { next: to.fullPath } };
   if (session.user?.mustChangePassword) return to.path === '/change-password' ? true : '/change-password';
   if (to.path === '/change-password') return '/home';
+  // الشركة ألزمته بالتحقق بخطوتين ولم يفعّله بعد
+  if (session.user?.mustSetupTwoFactor) return to.path === '/two-factor-setup' ? true : '/two-factor-setup';
+  if (to.path === '/two-factor-setup') return '/home';
   if (!session.can(to.meta.permission as string | undefined)) return '/forbidden';
   const anyOf = to.meta.anyPermission as string[] | undefined;
   if (anyOf?.length && !anyOf.some((p) => session.can(p))) return '/forbidden';

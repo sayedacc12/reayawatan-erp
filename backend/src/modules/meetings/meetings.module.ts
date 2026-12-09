@@ -4,7 +4,8 @@ import { CoreModule } from '../../core/core.module';
 import { CommsModule } from '../comms/comms.module';
 import { MEETINGS_ENTITIES } from './entities/meetings.entity';
 import { MeetingsInsights } from './insights.service';
-import { MeetingsController, PublicMinutesController } from './meetings.controller';
+import { MeetingsController, PublicInviteController, PublicMinutesController } from './meetings.controller';
+import { MeetingInvitees } from './invitee.service';
 import { MeetingsCore } from './meetings-core.service';
 import { MeetingsReports } from './meetings.reports';
 import { MeetingsService } from './meetings.service';
@@ -18,8 +19,8 @@ import { MeetingsNotifier } from './meetings.notify';
  */
 @Module({
   imports: [TypeOrmModule.forFeature(MEETINGS_ENTITIES), CoreModule, CommsModule],
-  controllers: [MeetingsController, PublicMinutesController],
-  providers: [MeetingsCore, MeetingsService, MinutesService, MeetingsInsights, MeetingsReports, MeetingsBell, MeetingsNotifier],
+  controllers: [MeetingsController, PublicMinutesController, PublicInviteController],
+  providers: [MeetingsCore, MeetingsService, MinutesService, MeetingsInsights, MeetingsReports, MeetingsBell, MeetingsNotifier, MeetingInvitees],
   exports: [MeetingsCore, MeetingsService, MinutesService],
 })
 export class MeetingsModule {}

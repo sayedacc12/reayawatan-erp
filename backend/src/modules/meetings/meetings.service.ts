@@ -40,7 +40,7 @@ export class MeetingsService {
 
   async bodies(actor: OrgUser, kind?: string) {
     const org = actor.organizationId;
-    const rows = await this.db.getRepository(MtgBody).find({ where: { organizationId: org, ...(kind ? { kind: kind as MtgBody['kind'] } : {}) }, order: { kind: 'ASC', name: 'ASC' } });
+    const rows = await this.db.getRepository(MtgBody).find({ where: { organizationId: org, deletedAt: IsNull(), ...(kind ? { kind: kind as MtgBody['kind'] } : {}) }, order: { kind: 'ASC', name: 'ASC' } });
     const stats: { body_id: string; total: number; upcoming: number; last: string | null }[] = await this.db.query(
       `SELECT body_id, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status IN ('scheduled','pending_approval') AND meeting_date >= $2)::int AS upcoming,
               MAX(meeting_date) FILTER (WHERE status IN ('held','signing','adopted'))::text AS last
@@ -116,10 +116,11 @@ export class MeetingsService {
       const repo = em.getRepository(MtgBody);
       let b: MtgBody;
       if (id) {
-        b = (await repo.findOne({ where: { id, organizationId: org } })) ?? this.core.notFound('الجهة');
+        b = (await repo.findOne({ where: { id, organizationId: org, deletedAt: IsNull() }, lock: { mode: 'pessimistic_write' } })) ?? this.core.notFound('الجهة');
         if (!this.canEditBody(actor, b)) throw new ForbiddenException('لا يمكنك تعديل هذه الجهة');
         if (b.kind !== dto.kind && (await em.getRepository(MtgMeeting).exist({ where: { bodyId: id } }))) bad('لا يتغير نوع جهة لها اجتماعات');
-      } else b = repo.create({ organizationId: org, createdById: actor.id });
+      } else b = repo.create({ organizationId: org, createdById: actor.id, history: [] });
+      const before = id ? this.bodySnap(b) : null;
       if (await repo.createQueryBuilder('b').where('b.organization_id = :org AND upper(b.code) = upper(:c) AND b.id <> :id', { org, c: dto.code, id: id ?? '00000000-0000-0000-0000-000000000000' }).getExists()) bad(`الرمز ${dto.code} مستخدم لجهة أخرى`);
       for (const uid of [dto.approverUserId, dto.secretaryUserId]) if (uid) await this.core.comms.person(org, uid, em);
       if (dto.unitId && !(await em.query('SELECT 1 FROM hr_units WHERE id = $1 AND organization_id = $2', [dto.unitId, org])).length) bad('الوحدة غير موجودة');
@@ -128,6 +129,60 @@ export class MeetingsService {
         approverUserId: dto.approverUserId ?? null, secretaryUserId: dto.secretaryUserId ?? null, members: await this.members(em, org, dto.members),
         quorumPercent: dto.quorumPercent, isConfidential: dto.isConfidential, termStart: dto.termStart ?? null, termEnd: dto.termEnd ?? null, isActive: dto.isActive,
       });
+      b.history = [...(b.history ?? []), this.hist(actor, id ? 'update' : 'create', JSON.stringify(before ? { before, after: this.bodySnap(b) } : { after: this.bodySnap(b) }))];
+      const saved = await repo.save(b);
+      return this.bodyRow(saved, await this.userNames(org, [saved.approverUserId, saved.secretaryUserId]));
+    });
+  }
+
+  /** لقطة الجهة للسجل: ما يهم مراجعته لاحقًا (الرمز والاسم والحالة والدورة والأعضاء) */
+  private bodySnap(b: MtgBody) {
+    return {
+      kind: b.kind, code: b.code, name: b.name, isActive: b.isActive, termStart: b.termStart, termEnd: b.termEnd, quorumPercent: b.quorumPercent,
+      isConfidential: b.isConfidential, approverUserId: b.approverUserId, secretaryUserId: b.secretaryUserId,
+      members: (b.members ?? []).map((m) => ({ type: m.type, userId: m.userId, memberId: m.memberId, name: m.name, role: m.role, voting: m.voting })),
+    };
+  }
+
+  /**
+   * إلغاء تشكيل جهة لم يُسجَّل لها أي اجتماع (ولو ملغى): حذف ناعم، تختفي من الشاشات ويبقى صفها وسجلها ولقطة أعضائها،
+   * ويتحرر رمزها لإعادة استخدامه. الجهة التي لها اجتماعات لا تُحذف حفاظًا على محاضرها وقراراتها، ويُنهى تشكيلها بإيقافها.
+   * يُقفل صف الجهة حتى لا يُنشأ لها اجتماع في اللحظة نفسها.
+   */
+  async removeBody(actor: OrgUser, id: string) {
+    const org = actor.organizationId;
+    return this.db.transaction(async (em) => {
+      const repo = em.getRepository(MtgBody);
+      const b = (await repo.findOne({ where: { id, organizationId: org, deletedAt: IsNull() }, lock: { mode: 'pessimistic_write' } })) ?? this.core.notFound('الجهة');
+      if (!this.canEditBody(actor, b)) throw new ForbiddenException('لا يمكنك إلغاء تشكيل هذه الجهة');
+      const count = await em.getRepository(MtgMeeting).count({ where: { bodyId: id, organizationId: org } });
+      if (count) {
+        throw new ConflictException(`لهذه الجهة ${count} اجتماعًا مسجلًا، فلا يُحذف تشكيلها حفاظًا على المحاضر والقرارات. أنهِ تشكيلها بإيقافها بدلًا من الحذف.`);
+      }
+      b.history = [...(b.history ?? []), this.hist(actor, 'delete', JSON.stringify({ before: this.bodySnap(b) }))];
+      // الرمز فريد داخل الجمعية: يُستبدل برمز داخلي حتى يمكن استخدام الرمز الأصلي لجهة جديدة (الأصلي محفوظ في السجل)
+      Object.assign(b, { deletedAt: new Date(), isActive: false, code: `DEL-${b.id.slice(0, 8).toUpperCase()}` });
+      await repo.save(b);
+      return { ok: true };
+    });
+  }
+
+  /** إنهاء تشكيل جهة لها اجتماعات: تُوقف وتُسجل نهاية دورتها اليوم إن لم تكن محددة. تبقى اجتماعاتها ومحاضرها كما هي */
+  async endBody(actor: OrgUser, id: string) {
+    const org = actor.organizationId;
+    return this.db.transaction(async (em) => {
+      const repo = em.getRepository(MtgBody);
+      const b = (await repo.findOne({ where: { id, organizationId: org, deletedAt: IsNull() }, lock: { mode: 'pessimistic_write' } })) ?? this.core.notFound('الجهة');
+      if (!this.canEditBody(actor, b)) throw new ForbiddenException('لا يمكنك إنهاء تشكيل هذه الجهة');
+      const t = today();
+      if (!b.isActive && b.termEnd && b.termEnd <= t) bad('تشكيل هذه الجهة منتهٍ بالفعل');
+      const open: { n: number }[] = await em.query(
+        `SELECT COUNT(*)::int AS n FROM mtg_meetings WHERE organization_id = $1 AND body_id = $2 AND status IN ('draft','pending_approval','scheduled','in_progress')`, [org, id]);
+      if (open[0]?.n) bad(`لهذه الجهة ${open[0].n} اجتماعًا لم يُعقد بعد. ألغِ هذه الاجتماعات أولًا ثم أنهِ التشكيل.`);
+      const before = this.bodySnap(b);
+      b.isActive = false;
+      if (!b.termEnd || b.termEnd > t) b.termEnd = b.termStart && b.termStart > t ? b.termStart : t;
+      b.history = [...(b.history ?? []), this.hist(actor, 'end', JSON.stringify({ before: { isActive: before.isActive, termEnd: before.termEnd }, after: { isActive: false, termEnd: b.termEnd } }))];
       const saved = await repo.save(b);
       return this.bodyRow(saved, await this.userNames(org, [saved.approverUserId, saved.secretaryUserId]));
     });
@@ -218,6 +273,7 @@ export class MeetingsService {
         attendance: a.attendance, attendanceLabel: a.attendance ? ATT_AR[a.attendance] : null, checkedInAt: a.checkedInAt,
         signStatus: a.signStatus, signLabel: SIGN_AR[a.signStatus], signedAt: a.signedAt, signMethod: a.signMethod, signReason: a.signReason,
         hasSignLink: !!a.signTokenHash && !!a.signLinkExpires && a.signLinkExpires > new Date(),
+        hasInviteLink: manage && !!a.inviteTokenHash && !!a.inviteExpires && a.inviteExpires > new Date(),
       })),
       agenda: items.map((i) => ({
         id: i.id, seq: i.seq, title: i.title, description: i.description, presenterName: i.presenterName, durationMinutes: i.durationMinutes, discussion: i.discussion, status: i.status,
@@ -267,7 +323,8 @@ export class MeetingsService {
   async create(actor: OrgUser, dto: MeetingDto) {
     const org = actor.organizationId;
     const id = await this.db.transaction(async (em) => {
-      const body = (await em.getRepository(MtgBody).findOne({ where: { id: dto.bodyId, organizationId: org } })) ?? this.core.notFound('الجهة');
+      // قفل مشترك على الجهة: لا يُحذف تشكيلها أو يُنهى أثناء إنشاء اجتماع لها
+      const body = (await em.getRepository(MtgBody).findOne({ where: { id: dto.bodyId, organizationId: org, deletedAt: IsNull() }, lock: { mode: 'pessimistic_read' } })) ?? this.core.notFound('الجهة');
       if (!body.isActive) bad('الجهة موقوفة');
       if (!this.core.canOrganize(actor, body)) throw new ForbiddenException('تنظيم اجتماعات هذه الجهة لأمانة المجالس أو أمين سرها');
       this.checkPlan(dto);

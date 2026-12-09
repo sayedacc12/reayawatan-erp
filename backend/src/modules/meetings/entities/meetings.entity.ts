@@ -55,6 +55,10 @@ export class MtgSettings {
   @Column({ name: 'sign_remind', type: 'boolean', default: true })
   signRemind!: boolean;
 
+  /** كم يومًا يبقى رابط الدعوة الشخصي صالحًا بعد تاريخ الاجتماع */
+  @Column({ name: 'invite_link_days', type: 'int', default: 7 })
+  inviteLinkDays!: number;
+
   /** عدادات الترقيم: {"BRD-2026": 4} */
   @Column({ type: 'jsonb', default: () => `'{}'` })
   counters!: Record<string, number>;
@@ -113,6 +117,14 @@ export class MtgBody {
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive!: boolean;
+
+  /** من أنشأ الجهة أو عدّلها أو أنهى تشكيلها أو حذفها، وما تغيّر */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: HistoryEntry[];
+
+  /** حذف ناعم لجهة لم تعقد أي اجتماع: تختفي من الشاشات ويبقى سجلها */
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt!: Date | null;
 
   @Column({ name: 'created_by_id', type: 'uuid', nullable: true })
   createdById!: string | null;
@@ -241,7 +253,8 @@ export class MtgMeeting {
   verifyCode!: string | null;
 
   @Column({ type: 'jsonb', default: () => `'[]'` })
-  attachments!: (FileRef & { id: string })[];
+  /** shared: يظهر للمدعوين في صفحة الدعوة (الافتراضي داخلي) */
+  attachments!: (FileRef & { id: string; shared?: boolean })[];
 
   @Column({ type: 'jsonb', default: () => `'[]'` })
   history!: HistoryEntry[];
@@ -264,6 +277,7 @@ export class MtgMeeting {
 @Index('IDX_mtg_attendees_meeting', ['meetingId'])
 @Index('IDX_mtg_attendees_user', ['organizationId', 'userId'])
 @Index('UQ_mtg_attendees_token', ['signTokenHash'], { unique: true, where: 'sign_token_hash IS NOT NULL' })
+@Index('UQ_mtg_attendees_invite_token', ['inviteTokenHash'], { unique: true, where: 'invite_token_hash IS NOT NULL' })
 export class MtgAttendee {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -356,8 +370,66 @@ export class MtgAttendee {
   @Column({ name: 'sign_locked_until', type: 'timestamptz', nullable: true })
   signLockedUntil!: Date | null;
 
+  /** رابط الدعوة الشخصي (بصمته فقط) وانتهاؤه */
+  @Column({ name: 'invite_token_hash', type: 'varchar', length: 64, nullable: true })
+  inviteTokenHash!: string | null;
+
+  @Column({ name: 'invite_expires', type: 'timestamptz', nullable: true })
+  inviteExpires!: Date | null;
+
+  /** رمز التحقق لفتح صفحة اجتماع سري، وجلسة الاطلاع بعد التحقق */
+  @Column({ name: 'invite_code_hash', type: 'varchar', length: 64, nullable: true })
+  inviteCodeHash!: string | null;
+
+  @Column({ name: 'invite_code_expires', type: 'timestamptz', nullable: true })
+  inviteCodeExpires!: Date | null;
+
+  @Column({ name: 'invite_session_hash', type: 'varchar', length: 64, nullable: true })
+  inviteSessionHash!: string | null;
+
+  @Column({ name: 'invite_session_expires', type: 'timestamptz', nullable: true })
+  inviteSessionExpires!: Date | null;
+
+  @Column({ name: 'invite_failures', type: 'int', default: 0 })
+  inviteFailures!: number;
+
+  @Column({ name: 'invite_locked_until', type: 'timestamptz', nullable: true })
+  inviteLockedUntil!: Date | null;
+
   @Column({ name: 'sort_order', type: 'int', default: 0 })
   sortOrder!: number;
+}
+
+/** سجل الاطلاع من صفحة الدعوة: فتح الصفحة، تنزيل ملف، الرد على الدعوة */
+@Entity('mtg_invite_views')
+@Index('IDX_mtg_invite_views_meeting', ['organizationId', 'meetingId'])
+export class MtgInviteView {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string;
+
+  @Column({ name: 'meeting_id', type: 'uuid' })
+  meetingId!: string;
+
+  @Column({ name: 'attendee_id', type: 'uuid' })
+  attendeeId!: string;
+
+  @Column({ type: 'varchar', length: 10 })
+  action!: 'open' | 'file' | 'rsvp';
+
+  @Column({ name: 'file_id', type: 'varchar', length: 64, nullable: true })
+  fileId!: string | null;
+
+  @Column({ name: 'file_name', type: 'varchar', length: 300, nullable: true })
+  fileName!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  ip!: string | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  at!: Date;
 }
 
 /** بنود جدول الأعمال: لكل بند خانة المناقشات ثم التوصيات */
@@ -450,4 +522,4 @@ export class MtgRecommendation {
   taskRef!: string | null;
 }
 
-export const MEETINGS_ENTITIES = [MtgSettings, MtgBody, MtgMeeting, MtgAttendee, MtgAgendaItem, MtgRecommendation];
+export const MEETINGS_ENTITIES = [MtgSettings, MtgBody, MtgMeeting, MtgAttendee, MtgAgendaItem, MtgRecommendation, MtgInviteView];

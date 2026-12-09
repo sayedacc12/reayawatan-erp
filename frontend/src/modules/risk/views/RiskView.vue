@@ -8,8 +8,7 @@ import { useToast } from '../../../stores/toast';
 import HeatMap from '../components/HeatMap.vue';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import {
-  ACTION_STATUS, EFFECTIVENESS, fmtDate, levelOf, loadConfig, loadLookups, P, RESULTS, RISK_STATES, SOURCES, todayStr, TREATMENTS, type Lookups, type RiskConfig,
-} from '../lib';
+  ACTION_STATUS, EFFECTIVENESS, fmtDate, levelOf, loadConfig, loadLookups, P, RESULTS, RISK_STATES, SOURCES, todayStr, TREATMENTS, personHint, type Lookups, type RiskConfig, formFields } from '../lib';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -58,7 +57,7 @@ onMounted(async () => {
 });
 async function save() {
   try {
-    const json = { ...form, unitId: form.unitId || null, targetScore: form.targetScore || null };
+    const json = { ...formFields(form, blank()), unitId: form.unitId || null, targetScore: form.targetScore || null };
     const r = await api<any>(isNew.value ? '/risk/risks' : `/risk/risks/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success(isNew.value ? `سُجّل الخطر ${r.code}` : 'حُفظ الخطر');
     if (isNew.value) router.replace(`/risk/register/${r.id}`);
@@ -125,7 +124,7 @@ const hintI = (v: number) => cfg.value?.impact.find((x) => x.value === v);
             <label class="field"><span>تاريخ التحديد</span><input v-model="form.identifiedDate" type="date" class="input" /></label>
             <label v-if="!isNew" class="field"><span>حالة الخطر</span><select v-model="form.riskState" class="input"><option v-for="(s, k) in RISK_STATES" :key="k" :value="k">{{ s.label }}</option></select></label>
           </div>
-          <datalist id="rk-users"><option v-for="u in lk?.users" :key="u.id" :value="u.fullName" /></datalist>
+          <datalist id="rk-users"><option v-for="p in lk?.people" :key="p.name" :value="p.name">{{ personHint(p) }}</option></datalist>
           <label class="field"><span>الوصف</span><textarea v-model="form.description" class="input" rows="2" /></label>
           <div class="pm-grid2">
             <label class="field"><span>الأسباب</span><textarea v-model="form.causes" class="input" rows="3" /></label>

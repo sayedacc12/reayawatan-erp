@@ -10,10 +10,10 @@ import '../../../shared/module.css';
 import '../risk.css';
 import StarterSettings from '../../../components/StarterSettings.vue';
 
-type Tab = 'matrix' | 'lists' | 'workflows' | 'permissions';
+type Tab = 'matrix' | 'lists' | 'people' | 'workflows' | 'permissions';
 const toast = useToast();
 const route = useRoute();
-const tab = ref<Tab>((['matrix', 'lists', 'workflows', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'matrix') as Tab);
+const tab = ref<Tab>((['matrix', 'lists', 'people', 'workflows', 'permissions'].includes(String(route.query.tab)) ? route.query.tab : 'matrix') as Tab);
 const payload = ref<ConfigPayload | null>(null);
 const cfg = ref<RiskConfig | null>(null);
 const roles = ref<{ id: string; name: string }[]>([]);
@@ -45,6 +45,32 @@ function reset(part: keyof RiskConfig) {
 function addLevel() {
   cfg.value!.levels.push({ key: `l${Date.now().toString(36)}`, name: '', min: 20, color: '#7c3aed', action: '', reviewDays: 30 });
 }
+/** لصق من Excel: كل سطر موظف. بأربعة أعمدة أو أكثر: الرقم الوظيفي ثم الاسم، والإدارة ثم المسمى في آخر عمودين */
+const paste = ref('');
+const peopleSearch = ref('');
+const shownPeople = computed(() => {
+  const q = peopleSearch.value.trim();
+  return (cfg.value?.people ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !q || [p.no, p.name, p.jobTitle, p.unit].some((v) => v?.includes(q)));
+});
+function addPasted() {
+  if (!cfg.value) return;
+  const list = (cfg.value.people ??= []);
+  const clean = (v: string | undefined) => (v ?? '').trim().replace(/\s+/g, ' ');
+  let added = 0;
+  let skipped = 0;
+  for (const line of paste.value.split(/\r?\n/)) {
+    const c = line.split('\t').map(clean);
+    if (!c.some(Boolean)) continue;
+    const p = c.length >= 4 ? { no: c[0] || null, name: c[1], unit: c[c.length - 2] || null, jobTitle: c[c.length - 1] || null }
+      : c.length === 3 ? { no: null, name: c[0], unit: c[1] || null, jobTitle: c[2] || null }
+      : { no: null, name: c[0], unit: null, jobTitle: c[1] || null };
+    if (!p.name || list.some((x) => x.name === p.name || (!!p.no && x.no === p.no))) { skipped++; continue; }
+    list.push(p);
+    added++;
+  }
+  paste.value = '';
+  toast.success(`أُضيف ${added} موظفًا${skipped ? `، وتُرك ${skipped} لأنه موجود أو بلا اسم` : ''}. احفظ الإعدادات لاعتماد الإضافة`);
+}
 const slug = (s: string, i: number) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `c${i + 1}`;
 </script>
 
@@ -59,6 +85,7 @@ const slug = (s: string, i: number) => s.trim().toLowerCase().replace(/[^a-z0-9]
     <div class="rk-tabs">
       <button :class="['rk-tab', { on: tab === 'matrix' }]" @click="tab = 'matrix'">مصفوفة المخاطر</button>
       <button :class="['rk-tab', { on: tab === 'lists' }]" @click="tab = 'lists'">التصنيفات والقوائم</button>
+      <button :class="['rk-tab', { on: tab === 'people' }]" @click="tab = 'people'">دليل الموظفين</button>
       <button :class="['rk-tab', { on: tab === 'workflows' }]" @click="tab = 'workflows'">مراحل الاعتماد</button>
       <button :class="['rk-tab', { on: tab === 'permissions' }]" @click="tab = 'permissions'">الصلاحيات</button>
     </div>
@@ -128,6 +155,32 @@ const slug = (s: string, i: number) => s.trim().toLowerCase().replace(/[^a-z0-9]
           <input v-model="cfg.authorities[i]" class="input" /><button class="btn btn-sm" @click="cfg.authorities.splice(i, 1)">✕</button>
         </div>
         <button class="btn btn-sm" @click="cfg.authorities.push('')">+ جهة</button>
+      </section>
+    </div>
+
+    <div v-else-if="tab === 'people'" class="rk-grid" style="grid-template-columns: 2fr 1fr">
+      <section class="card pm-panel">
+        <h2>دليل الموظفين ({{ cfg.people?.length ?? 0 }})</h2>
+        <p class="pm-muted">يظهر هؤلاء عند اختيار مالك الخطر ومالك الإجراء والضابط والمسؤول، مع مستخدمي النظام، ولا يحتاجون حسابات دخول.</p>
+        <input v-model="peopleSearch" class="input" placeholder="بحث بالاسم أو الرقم أو الإدارة أو المسمى" style="margin-bottom: 8px" />
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>الرقم الوظيفي</th><th>الاسم</th><th>الإدارة</th><th>المسمى الوظيفي</th><th /></tr></thead>
+          <tbody>
+            <tr v-for="{ p, i } in shownPeople" :key="i">
+              <td><input v-model="p.no" class="input" style="width: 90px" dir="ltr" /></td><td><input v-model="p.name" class="input" style="min-width: 180px" /></td>
+              <td><input v-model="p.unit" class="input" /></td><td><input v-model="p.jobTitle" class="input" /></td>
+              <td><button class="btn btn-sm" @click="cfg.people.splice(i, 1)">✕</button></td>
+            </tr>
+            <tr v-if="!shownPeople.length"><td colspan="5" class="pm-muted">لا يوجد موظفون في الدليل.</td></tr>
+          </tbody>
+        </table></div>
+        <button class="btn btn-sm" @click="(cfg.people ??= []).push({ no: null, name: '', jobTitle: null, unit: null })">+ موظف</button>
+      </section>
+      <section class="card pm-panel" style="align-self: start">
+        <h2>إضافة من Excel</h2>
+        <p class="pm-muted">انسخ الصفوف من Excel والصقها هنا: الرقم الوظيفي، الاسم، الإدارة، المسمى. يُترك من كان موجودًا بالاسم أو الرقم نفسه.</p>
+        <textarea v-model="paste" class="input" rows="8" dir="rtl" />
+        <button class="btn btn-sm" style="margin-top: 6px" :disabled="!paste.trim()" @click="addPasted">إضافة للدليل</button>
       </section>
     </div>
 

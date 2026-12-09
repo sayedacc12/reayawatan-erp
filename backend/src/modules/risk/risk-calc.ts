@@ -45,6 +45,13 @@ export function validateConfig(cfg: RiskConfig) {
   const codes = cfg.categories.map((c) => c.code);
   if (new Set(codes).size !== codes.length) throw new BadRequestException('رموز تصنيفات المخاطر مكررة');
   if (!cfg.changeTypes.length) throw new BadRequestException('أضف نوعًا واحدًا على الأقل لطلبات التغيير');
+  if (!Array.isArray(cfg.people)) throw new BadRequestException('دليل الموظفين غير صالح');
+  if (cfg.people.length > 3000) throw new BadRequestException('الحد الأعلى لدليل الموظفين 3000 اسم');
+  const clip = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().replace(/\s+/g, ' ').slice(0, n) : '');
+  cfg.people = cfg.people.map((p) => ({ no: clip(p?.no, 20) || null, name: clip(p?.name, 200), jobTitle: clip(p?.jobTitle, 200) || null, unit: clip(p?.unit, 200) || null }));
+  if (cfg.people.some((p) => !p.name)) throw new BadRequestException('اكتب اسم كل موظف في دليل الموظفين');
+  const nos = cfg.people.map((p) => p.no).filter(Boolean);
+  if (new Set(nos).size !== nos.length) throw new BadRequestException('في دليل الموظفين رقم وظيفي مكرر');
   for (const stages of Object.values(cfg.workflows)) {
     if (stages.length > 6) throw new BadRequestException('الحد الأعلى 6 مراحل اعتماد لكل إجراء');
     if (stages.some((s) => !s.name?.trim())) throw new BadRequestException('اكتب اسم كل مرحلة اعتماد');

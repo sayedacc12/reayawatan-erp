@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import AuthenticatorApps from '../components/AuthenticatorApps.vue';
 import BrandMark from '../components/BrandMark.vue';
 import ParticleField from '../components/ParticleField.vue';
 import { api } from '../api';
-import { useSession } from '../stores/session';
+import { useSession, type TwoFactorChallenge } from '../stores/session';
+import { useToast } from '../stores/toast';
 import { hasArabic } from '../validation';
 
 const session = useSession();
+const toast = useToast();
 const router = useRouter();
 const route = useRoute();
 const email = ref('');
@@ -64,7 +67,7 @@ function spotlight(e: PointerEvent) {
 }
 
 // نسيت كلمة المرور: الطلب يصل لمدير النظام في الشركة (أو لمالك المنصة) ليسلّم كلمة مؤقتة
-const mode = ref<'login' | 'forgot'>('login');
+const mode = ref<'login' | 'forgot' | 'code'>('login');
 const forgotDone = ref('');
 function setMode(m: 'login' | 'forgot') {
   mode.value = m;
@@ -88,8 +91,74 @@ async function sendForgot() {
   }
 }
 
+function enter() {
+  success.value = true;
+  const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') && !route.query.next.startsWith('//') ? route.query.next : '/home';
+  setTimeout(() => router.replace(next), 650);
+}
+
+// التحقق بخطوتين: بعد كلمة مرور صحيحة لحساب فعّله صاحبه
+const challenge = ref<TwoFactorChallenge | null>(null);
+const code = ref('');
+const remember = ref(false);
+const useRecovery = ref(false);
+const showApps = ref(false);
+const resendNote = ref('');
+const codeInput = ref<HTMLInputElement | null>(null);
+function openChallenge(ch: TwoFactorChallenge) {
+  challenge.value = ch;
+  code.value = '';
+  useRecovery.value = !!ch.smsProblem;
+  resendNote.value = ch.smsProblem ?? '';
+  mode.value = 'code';
+  requestAnimationFrame(() => codeInput.value?.focus());
+}
+function cancelChallenge() {
+  challenge.value = null;
+  password.value = '';
+  setMode('login');
+}
+async function sendCode() {
+  if (!challenge.value) return;
+  error.value = '';
+  if (!code.value.trim()) {
+    error.value = useRecovery.value ? 'اكتب رمز الاستعادة' : 'اكتب الرمز المكوّن من 6 أرقام';
+    return;
+  }
+  busy.value = true;
+  try {
+    const usedRecovery = await session.loginTwoFactor(challenge.value.token, code.value, remember.value);
+    if (usedRecovery) toast.success('دخلت برمز استعادة، ولا يصلح مرة ثانية. يمكنك إنشاء رموز جديدة من صفحة «حسابي»');
+    enter();
+  } catch (e) {
+    error.value = (e as Error).message;
+    code.value = '';
+    shake.value = false;
+    requestAnimationFrame(() => (shake.value = true));
+    if (/انتهت مهلة/.test(error.value)) {
+      challenge.value = null;
+      password.value = '';
+      mode.value = 'login';
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+async function resend() {
+  if (!challenge.value) return;
+  error.value = '';
+  resendNote.value = '';
+  try {
+    const r = await api<{ phoneHint: string | null }>('/auth/login/two-factor/resend', { method: 'POST', json: { token: challenge.value.token } });
+    resendNote.value = `أُرسل رمز جديد إلى الجوال المنتهي بـ ${r.phoneHint ?? ''}`;
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+
 async function submit() {
   if (mode.value === 'forgot') return sendForgot();
+  if (mode.value === 'code') return sendCode();
   error.value = '';
   if (arabicKeyboard.value) {
     error.value = 'لوحة المفاتيح على اللغة العربية. غيّرها إلى الإنجليزية (Alt + Shift) ثم أعد كتابة البيانات';
@@ -99,10 +168,12 @@ async function submit() {
   }
   busy.value = true;
   try {
-    await session.login(email.value, password.value, slug.value || undefined);
-    success.value = true;
-    const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') && !route.query.next.startsWith('//') ? route.query.next : '/home';
-    setTimeout(() => router.replace(next), 650);
+    const ch = await session.login(email.value, password.value, slug.value || undefined);
+    if (ch) {
+      openChallenge(ch);
+      return;
+    }
+    enter();
   } catch (e) {
     error.value = (e as Error).message;
     shake.value = false;
@@ -165,6 +236,44 @@ async function submit() {
             </div>
           </Transition>
 
+          <template v-if="mode === 'code' && challenge">
+            <p v-if="!useRecovery" class="code-help">
+              {{ challenge.method === 'sms'
+                ? `اكتب الرمز المرسل برسالة نصية إلى جوالك المنتهي بـ ${challenge.phoneHint ?? ''}`
+                : 'افتح تطبيق الرموز في جوالك (مثل Google Authenticator) واكتب الرمز الظاهر لحساب رعاية وطن' }}
+            </p>
+            <template v-if="!useRecovery && challenge.method === 'totp'">
+              <button type="button" class="link-btn apps-link" @click="showApps = !showApps">{{ showApps ? 'إخفاء روابط التطبيق' : 'جوال جديد أو لا يوجد التطبيق؟ نزّل تطبيق الرموز' }}</button>
+              <AuthenticatorApps v-if="showApps" dark />
+              <p v-if="showApps" class="code-help small">بعد التنزيل على جوال جديد لن يظهر حساب رعاية وطن تلقائيًا: ادخل الآن برمز استعادة، ثم من صفحة «حسابي» ألغِ الطريقة الحالية وفعّلها على جوالك الجديد.</p>
+            </template>
+            <p v-else class="code-help">اكتب أحد رموز الاستعادة التي حفظتها عند تفعيل التحقق بخطوتين. كل رمز يُستعمل مرة واحدة.</p>
+            <p v-if="resendNote" class="hint" role="status">{{ resendNote }}</p>
+            <label class="float">
+              <input
+                ref="codeInput" v-model="code" type="text" dir="ltr" autocapitalize="off" spellcheck="false" placeholder=" " required
+                :inputmode="useRecovery ? 'text' : 'numeric'" :autocomplete="useRecovery ? 'off' : 'one-time-code'" :maxlength="useRecovery ? 11 : 6"
+                class="code-input"
+              />
+              <span>{{ useRecovery ? 'رمز الاستعادة' : 'الرمز (6 أرقام)' }}</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /></svg>
+            </label>
+            <label class="remember"><input v-model="remember" type="checkbox" /> تذكّر هذا الجهاز 30 يومًا (لا تختره في جهاز مشترك)</label>
+            <button class="submit" :disabled="busy || success">
+              <span class="shine" aria-hidden="true" />
+              <span v-if="success">✓ تم الدخول</span>
+              <span v-else-if="busy" class="loading"><i /><i /><i /></span>
+              <span v-else>تأكيد الدخول</span>
+            </button>
+            <button v-if="challenge.method === 'sms' && !useRecovery" type="button" class="link-btn" @click="resend">لم تصلك الرسالة؟ أرسل رمزًا جديدًا</button>
+            <button type="button" class="link-btn" @click="useRecovery = !useRecovery; code = ''">
+              {{ useRecovery ? 'استخدم الرمز من جوالك' : 'لا أستطيع الوصول إلى جوالي: استخدم رمز استعادة' }}
+            </button>
+            <p v-if="useRecovery" class="code-help small">إن لم تكن معك رموز استعادة فاطلب من مدير النظام إلغاء التحقق بخطوتين لحسابك.</p>
+            <button type="button" class="link-btn" @click="cancelChallenge">← العودة لتسجيل الدخول</button>
+          </template>
+
+          <template v-else>
           <label class="float">
             <input v-model="email" type="text" dir="ltr" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder=" " required autofocus />
             <span>اسم المستخدم أو البريد الإلكتروني</span>
@@ -208,6 +317,8 @@ async function submit() {
           <button type="button" class="link-btn" @click="setMode('forgot')">نسيت كلمة المرور؟</button>
           </template>
 
+          </template>
+
           <p class="secure">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /></svg>
             اتصال آمن ومشفّر
@@ -222,7 +333,12 @@ async function submit() {
 <style scoped>
 .link-btn { display: block; margin: 12px auto 0; background: none; border: 0; color: var(--gold); font: inherit; font-size: .92rem; font-weight: 600; cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
-.done { background: rgba(127,179,148, .12); border: 1px solid rgba(127,179,148, .4); color: #e3efe7; padding: 12px 14px; border-radius: 12px; font-size: .93rem; line-height: 1.7; }
+.code-help { margin: 0 0 14px; color: var(--ink-2); font-size: .92rem; line-height: 1.8; }
+.code-help.small { font-size: .84rem; margin-top: 10px; text-align: center; }
+.apps-link { margin: -6px auto 10px; font-size: .85rem; }
+.code-input { letter-spacing: .3em; font-size: 1.2rem; text-align: center; }
+.remember { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; color: var(--ink-2); font-size: .88rem; cursor: pointer; }
+.done { background: rgba(45, 212, 191, .12); border: 1px solid rgba(45, 212, 191, .4); color: #ccfbf1; padding: 12px 14px; border-radius: 12px; font-size: .93rem; line-height: 1.7; }
 .rules { margin: 0 0 14px; padding-inline-start: 18px; color: var(--ink-2); font-size: .88rem; line-height: 1.8; }
 .register { text-align: center; margin: 10px 0 0; font-size: .9rem; color: var(--ink-2); }
 .register a { color: var(--gold); font-weight: 600; }

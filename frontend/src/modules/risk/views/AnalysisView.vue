@@ -7,6 +7,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import { loadConfig, P, todayStr, type ConfigPayload } from '../lib';
+import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -45,7 +46,11 @@ const addItem = (factor: string) => form.items.push({ factor, text: '', impact: 
 const riskCode = (id: string | null) => data.value?.risks?.find((r: any) => r.id === id)?.code;
 async function save() {
   try {
-    const json = { ...form, scope: form.scope || null, summary: form.summary || null, strategies: form.kind === 'swot' ? form.strategies.filter((s) => s.text.trim()) : [] };
+    const json = {
+      ...form, scope: form.scope || null, summary: form.summary || null,
+      // ربط العامل بالخطر (riskId) يحفظه الخادم، فلا يُرسل مع العوامل
+      items: form.items.map((i: any) => ({ id: i.id, factor: i.factor, text: i.text, impact: i.impact, likelihood: i.likelihood, trend: i.trend ?? null, note: i.note ?? null })),
+      strategies: form.kind === 'swot' ? form.strategies.filter((s) => s.text.trim()) : [] };
     const a = await api<any>(isNew.value ? '/risk/analyses' : `/risk/analyses/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success('حُفظ التحليل');
     if (isNew.value) router.replace(`/risk/analysis/${a.id}`);
@@ -129,7 +134,8 @@ async function convert() {
         <h2>نقل إلى سجل المخاطر</h2>
         <p class="rk-note">{{ toRisk.text }}</p>
         <label class="field"><span>تصنيف الخطر</span><select v-model="toRisk.category" class="input"><option v-for="c in meta.config.categories" :key="c.code" :value="c.code">{{ c.name }}</option></select></label>
-        <label class="field"><span>مالك الخطر</span><input v-model="toRisk.ownerName" class="input" /></label>
+        <label class="field"><span>مالك الخطر</span><input v-model="toRisk.ownerName" class="input" list="rk-people" /></label>
+        <PeopleList id="rk-people" />
         <p class="pm-muted">يُسجل بنفس الأثر والاحتمالية، ثم تُكمل تقييم الضوابط والمعالجة من صفحة الخطر.</p>
         <div class="modal-actions"><button class="btn btn-primary">نقل للسجل</button><button type="button" class="btn" @click="toRisk.show = false">إلغاء</button></div>
       </form>

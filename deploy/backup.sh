@@ -26,6 +26,10 @@ KEEP_PRE_RESTORE=3
 WEEKLY_DAY="${WEEKLY_DAY:-5}"   # 5 = الجمعة
 COMPOSE_FILES="${COMPOSE_FILES:--p rw -f docker-compose.yml -f deploy/compose.prod.yml}"
 TARGETS=(oracle gdrive)
+# عند فشل الرفع (مثل تجاوز حد الطلبات في Google) نعيد المحاولة بعد انتظار
+UPLOAD_ATTEMPTS="${UPLOAD_ATTEMPTS:-3}"
+RETRY_WAIT="${RETRY_WAIT:-600}"   # بالثواني (10 دقائق)
+export RCLONE_LOW_LEVEL_RETRIES="${RCLONE_LOW_LEVEL_RETRIES:-20}"
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m✔ %s\033[0m\n' "$*"; }
@@ -92,7 +96,16 @@ backup_target() { # target kind stamp
   started="$(date -u +%FT%TZ)"; r="$(remote_of "$t")"
   say "النسخ إلى $(target_label "$t")"
   local folder=daily; [ "$kind" = pre-restore ] && folder=pre-restore
-  if out="$(upload_to "$t" "$folder" "$stamp" 2>"$CONF_DIR/last-error")"; then
+  local attempt=1 uploaded=0
+  while :; do
+    if out="$(upload_to "$t" "$folder" "$stamp" 2>"$CONF_DIR/last-error")"; then uploaded=1; break; fi
+    [ "$attempt" -lt "$UPLOAD_ATTEMPTS" ] || break
+    warn "فشلت المحاولة $attempt إلى $(target_label "$t")، نعيد بعد $((RETRY_WAIT / 60)) دقيقة: $(tail -c 300 "$CONF_DIR/last-error" 2>/dev/null)"
+    rclone deletefile "$r$folder/reayawatan-db-$stamp.dump" 2>/dev/null || true
+    rclone deletefile "$r$folder/reayawatan-files-$stamp.tar.gz" 2>/dev/null || true
+    sleep "$RETRY_WAIT"; attempt=$((attempt + 1))
+  done
+  if [ "$uploaded" = 1 ]; then
     read -r dbs fs <<<"$out"
     if [ "$kind" = pre-restore ]; then
       prune "$t" pre-restore "$KEEP_PRE_RESTORE"
@@ -107,11 +120,15 @@ backup_target() { # target kind stamp
       fi
       prune "$t" daily "$KEEP_DAILY"
     fi
-    record "$t" "$kind" success "$stamp" "$dbs" "$fs" "$started" ""
+    local note=""; [ "$attempt" -gt 1 ] && note="نجحت في المحاولة $attempt"
+    record "$t" "$kind" success "$stamp" "$dbs" "$fs" "$started" "$note"
     ok "تمت النسخة: قاعدة البيانات $((dbs / 1024)) ك.ب، الملفات $((fs / 1024)) ك.ب"
     return 0
   fi
   msg="$(tail -c 1500 "$CONF_DIR/last-error" 2>/dev/null)"
+  if [ "$t" = gdrive ] && printf '%s' "$msg" | grep -qiE 'rate.?limit|quota'; then
+    msg="تجاوز حد الطلبات في Google بعد $attempt محاولات. الحل الدائم: ربط Drive بمعرّف Google خاص برعاية وطن (deploy/BACKUP.md). التفاصيل: $msg"
+  fi
   record "$t" "$kind" failed "$stamp" "" "" "$started" "${msg:-فشل غير معروف}"
   warn "فشلت النسخة إلى $(target_label "$t"): $msg"
   return 1
@@ -316,8 +333,24 @@ cmd_setup_drive() {
   echo
   # authorize يكتفي بتسجيل الدخول ويطبع الرمز، دون أسئلة إضافية تقرأ من لوحة المفاتيح
   # (صلاحية drive.file فقط: الملفات التي ينشئها رعاية وطن)
+  # معرّف Google خاص برعاية وطن (Client ID): يمنع فشل «تجاوز حد الطلبات» الذي يحدث مع المعرّف العام المشترك لأداة rclone
+  local cid csec
+  echo "إن أنشأت معرّف Google خاصًا برعاية وطن (انظر deploy/BACKUP.md) فالصقه الآن، وإلا اضغط Enter."
+  read -r -p "Client ID: " cid
+  if [ -n "$cid" ]; then
+    read -r -s -p "Client secret (لن يظهر أثناء اللصق): " csec; echo
+    [ -n "$csec" ] || die "Client secret مطلوب مع Client ID"
+  else
+    warn "سيُستخدم المعرّف العام المشترك، وقد يفشل أحيانًا بسبب تجاوز حد الطلبات."
+  fi
+  echo
   local blob out tok
-  blob="$(printf '{"scope":"drive.file"}' | base64 -w0 | tr -d '=')"
+  blob="$(CID="$cid" CSEC="$csec" python3 -I -c '
+import json, os
+c = {"scope": "drive.file"}
+if os.environ["CID"]:
+    c.update(client_id=os.environ["CID"], client_secret=os.environ["CSEC"])
+print(json.dumps(c, separators=(",", ":")))' | base64 -w0 | tr -d '=')"
   out="$(rclone authorize drive "$blob" </dev/null)" || die "لم يكتمل تسجيل الدخول في Google. تأكد من أمر الدخول أعلاه ثم أعد المحاولة."
   # مع إعدادات مرفقة يطبع rclone الرد مرمّزًا (base64 لـ JSON فيه token)، وبدونها يطبع الرمز نفسه
   tok="$(printf '%s\n' "$out" | sed -n '/--->$/,/^<---End paste/p' | sed '1d;$d' | tr -d '[:space:]' | python3 -I -c '
@@ -330,7 +363,8 @@ else:
 ' 2>/dev/null)"
   printf '%s' "$tok" | grep -q access_token || die "لم يصل رمز الدخول من Google. أعد المحاولة."
   rclone config delete gdrive >/dev/null 2>&1 || true
-  rclone config create gdrive drive scope=drive.file token="$tok" config_refresh_token=false --non-interactive </dev/null >/dev/null \
+  local extra=(); [ -n "$cid" ] && extra=(client_id="$cid" client_secret="$csec")
+  rclone config create gdrive drive "${extra[@]}" scope=drive.file token="$tok" config_refresh_token=false --non-interactive </dev/null >/dev/null \
     || die "تعذّر حفظ ربط Google Drive. أعد المحاولة."
   rclone config show gdrive 2>/dev/null | grep -q '^token' || die "لم يكتمل تسجيل الدخول في Google. أعد المحاولة."
   add_crypt gdrive "gdrive:reayawatan-backups"

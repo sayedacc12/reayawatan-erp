@@ -221,6 +221,18 @@ describe('Procurement stage 4: supplier invoices, three-way match, payables and 
     expect(bl.extraLeft).toBe(0);
   });
 
+  it('lists the approved invoice in the input VAT report, only for the finance reports permission and the same company', async () => {
+    const q = `from=${today.slice(0, 4)}-01-01&to=${today.slice(0, 4)}-12-31`;
+    await http.get(`/api/reports/run/accounting.vatRefund?${q}`).set(as(tok.keeper)).expect(403);
+    const out = (await http.get(`/api/reports/run/accounting.vatRefund?${q}`).set(as(tok.admin)).expect(200)).body;
+    const row = out.rows.find((r: { reference: string }) => r.reference.startsWith('INV-'));
+    expect(row).toBeDefined();
+    expect(['ready', 'review', 'none']).toContain(row.status);
+    if (Number(row.vat) === 0) expect(row.status).toBe('none');
+    const other = (await http.get(`/api/reports/run/accounting.vatRefund?${q}`).set(as(tok.other)).expect(200)).body;
+    expect(other.rows).toEqual([]);
+  });
+
   it('enforces segregation and overrides on staff-registered invoices', async () => {
     const x = (await http.post(`${PR}/invoices`).set(as(tok.clerk)).send({
       kind: 'invoice', orderId: ids.order, supplierInvoiceNo: 'P-900', invoiceDate: today, lines: [{ orderLineId: ids.blanketLine, qty: 5, unitPrice: 50 }],

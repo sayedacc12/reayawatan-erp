@@ -56,7 +56,7 @@ export interface BoardBody { name: string; members: { role: string; name: string
 /** مجلس المديرين من نظام الاجتماعات. الجهة السرية لا تُقرأ هنا، لأن نظام الاجتماعات يخفيها عن غير أعضائها */
 export async function boardBody(db: DataSource, org: string, log: Logger): Promise<BoardBody | null> {
   const rows: BoardBody[] = await db.query(
-    `SELECT name, members FROM mtg_bodies WHERE organization_id = $1 AND kind = 'board' AND is_active = true AND is_confidential = false ORDER BY created_at LIMIT 1`, [org])
+    `SELECT name, members FROM mtg_bodies WHERE organization_id = $1 AND kind = 'board' AND is_active = true AND deleted_at IS NULL AND is_confidential = false ORDER BY created_at LIMIT 1`, [org])
     .catch((e: Error) => { log.warn(`Board body not read: ${e.message}`); return []; });
   return rows[0] ?? null;
 }

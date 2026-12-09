@@ -101,6 +101,15 @@ export class MessagingService implements OnApplicationBootstrap, OnApplicationSh
     }
   }
 
+  /** هل الرسائل النصية جاهزة للجمعية (للتحقق بخطوتين)؟ null = جاهزة، وإلا سبب عدم الجاهزية */
+  async smsProblem(org: string): Promise<string | null> {
+    try {
+      return this.channelProblem(await this.row(org), 'sms');
+    } catch {
+      return 'تعذر قراءة إعدادات الرسائل النصية';
+    }
+  }
+
   /** ما الذي ينقص لتشغيل القناة (null = جاهزة) */
   private channelProblem(s: OrgMessagingSettings, channel: Channel): string | null {
     if (channel === 'sms') {

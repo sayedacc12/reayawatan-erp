@@ -76,6 +76,13 @@ export class MeetingsSeed {
       secretaryUserId: t.finance.id, members: [...mem(2, 'chair', 'رئيس اللجنة'), { type: 'external', name: 'أ. ماجد السبيعي', role: 'member', title: 'محاسب قانوني', voting: true }, u(t.finance, 'secretary', null, false)],
     });
     void audit;
+    // لجنة مؤقتة انتهت مهمتها: أُنهي تشكيلها وبقيت في الأرشيف موقوفة
+    const temp = await this.meetings.saveBody(t.admin, null, {
+      kind: 'committee', code: 'CMT-RMD', name: 'لجنة الحملة الرمضانية', description: 'لجنة مؤقتة لتنظيم حملة رمضان، أُنهي تشكيلها بعد انتهاء الحملة', quorumPercent: 50,
+      isConfidential: false, isActive: true, termStart: daysAgo(120), secretaryUserId: t.fundraiser.id,
+      members: [u(t.fundraiser, 'chair', 'تنمية الموارد'), u(t.finance, 'member', 'المدير المالي')],
+    });
+    await this.meetings.endBody(t.admin, temp.id);
     const team = await this.meetings.saveBody(t.caseManager, null, {
       kind: 'team', code: 'TM-CASE', name: 'فريق إدارة الحالات', description: 'الاجتماع الأسبوعي لفريق البحث الاجتماعي وإدارة الحالات', quorumPercent: 50, isConfidential: false, isActive: true,
       unitId: unit?.id ?? null, secretaryUserId: t.caseManager.id,

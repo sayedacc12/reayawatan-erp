@@ -111,6 +111,7 @@ export const accountingManifest: ErpModuleManifest = {
     { label: 'استيراد الأصول من Excel', path: '/accounting/assets/import', permission: P.assetsManage, group: 'الأصول الثابتة' },
     { label: 'إعداد الميزانية والقوائم المالية', path: '/accounting/statements', permission: P.reports, anyOf: [P.statements], group: 'القوائم المالية والموازنة' },
     { label: 'انحرافات الموازنة', path: '/accounting/statements/variance', permission: P.reports, anyOf: [P.statements], group: 'القوائم المالية والموازنة' },
+    { label: 'ضريبة المشتريات للإقرار', path: '/accounting/vat-refund', permission: P.reports, group: 'القوائم المالية والموازنة' },
     { label: 'التقارير', path: '/accounting/reports', permission: P.reports, anyOf: [P.assetsRead] },
     { label: 'الإعدادات', path: '/accounting/settings', permission: P.settings },
   ],

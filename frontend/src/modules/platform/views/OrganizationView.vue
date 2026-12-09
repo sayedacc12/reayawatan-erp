@@ -29,7 +29,7 @@ const contracts = ref<ContractRow[]>([]);
 const catalog = ref<ScreenModule[]>([]);
 const error = ref('');
 const tab = ref<'overview' | 'profile' | 'screens' | 'contracts'>((route.query.tab as never) ?? 'overview');
-interface Admin { id: string; fullName: string; email: string; username: string | null; isActive: boolean; lastLoginAt: string | null }
+interface Admin { id: string; fullName: string; email: string; username: string | null; isActive: boolean; lastLoginAt: string | null; twoFactor?: 'totp' | 'sms' | null }
 const admins = ref<Admin[]>([]);
 const access = ref<Access>({ allScreens: true, screens: [], modules: [] });
 
@@ -134,6 +134,20 @@ async function resetPassword(a: Admin) {
   try {
     const r = await api<{ password: string; login: string; emailedTo: string | null }>(`/platform/organizations/${id}/admins/${a.id}/reset-password`, { method: 'POST', json: { sendEmail: true } });
     creds.value = { name: a.fullName, login: r.login, password: r.password, emailedTo: r.emailedTo };
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+// مدير الجمعية فقد جواله: إلغاء التحقق بخطوتين وأجهزته الموثوقة
+async function resetTwoFactor(a: Admin) {
+  if (!confirm(`إلغاء التحقق بخطوتين لحساب "${a.fullName}"؟ سيدخل بكلمة المرور وحدها حتى يفعّله من جديد. تأكد أولًا من هوية من طلب ذلك.`)) return;
+  busy.value = true;
+  try {
+    await api(`/platform/organizations/${id}/admins/${a.id}/two-factor/reset`, { method: 'POST' });
+    toast.success('أُلغي التحقق بخطوتين لهذا الحساب');
+    admins.value = await api<Admin[]>(`/platform/organizations/${id}/admins`).catch(() => admins.value);
   } catch (e) {
     toast.error((e as Error).message);
   } finally {
@@ -311,9 +325,13 @@ const STATUS_OPTIONS = [
             <div v-for="a in admins" :key="a.id" class="admin-row">
               <div>
                 <b>{{ a.fullName }}</b> <span v-if="!a.isActive" class="tone tone-danger">موقوف</span>
+                <span v-if="a.twoFactor" class="tone tone-info">🔐 التحقق بخطوتين</span>
                 <div class="muted small">اسم الدخول: <code dir="ltr">{{ a.username ?? a.email }}</code> · {{ a.lastLoginAt ? `آخر دخول ${fmtDate(a.lastLoginAt)}` : 'لم يدخل بعد' }}</div>
               </div>
-              <button class="btn btn-sm" :disabled="busy" @click="resetPassword(a)">كلمة مرور مؤقتة جديدة</button>
+              <div class="admin-acts">
+                <button class="btn btn-sm" :disabled="busy" @click="resetPassword(a)">كلمة مرور مؤقتة جديدة</button>
+                <button v-if="a.twoFactor" class="btn btn-sm btn-danger" :disabled="busy" title="مدير الجمعية فقد جواله" @click="resetTwoFactor(a)">إلغاء التحقق بخطوتين</button>
+              </div>
             </div>
             <p v-if="!admins.length" class="muted small">لا يوجد حساب مدير نظام لهذه الجمعية.</p>
           </section>
@@ -535,4 +553,5 @@ const STATUS_OPTIONS = [
 .link-inline { background: none; border: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
 .btn-delete { background: var(--danger); color: #fff; border-color: transparent; }
 .btn-delete:hover:not(:disabled) { background: #912018; }
+.admin-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

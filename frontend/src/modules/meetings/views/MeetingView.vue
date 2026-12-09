@@ -18,7 +18,7 @@ interface Item { id: string; seq: number; title: string; description: string | n
 interface Att {
   id: string; type: string; userId: string | null; memberId: string | null; name: string; role: string; roleLabel: string; title: string | null; mobile: string | null; voting: boolean; isGuest: boolean;
   rsvp: string; rsvpLabel: string; rsvpNote: string | null; attendance: string | null; attendanceLabel: string | null; checkedInAt: string | null;
-  signStatus: string; signLabel: string; signedAt: string | null; signMethod: string | null; signReason: string | null; hasSignLink: boolean;
+  signStatus: string; signLabel: string; signedAt: string | null; signMethod: string | null; signReason: string | null; hasSignLink: boolean; hasInviteLink?: boolean;
 }
 interface Meeting {
   id: string; refNo: string; title: string; kind: string; kindLabel: string; meetingType: string; typeLabel: string; mode: string; modeLabel: string; location: string | null; onlineLink: string | null;
@@ -29,7 +29,7 @@ interface Meeting {
   attendees: Att[]; agenda: Item[]; followUp: FollowUp[];
   minutes: { status: string; opening: string | null; closing: string | null; version: number; hash: string | null; issuedAt: string | null; signDeadline: string | null; adoptedAt: string | null;
     adoptionMethod: string | null; adoptionNote: string | null; verifyCode: string | null; wetCopy: { name: string; at: string; byName: string } | null };
-  attachments: { id: string; name: string; size: number; byName: string; at: string }[];
+  attachments: { id: string; name: string; size: number; byName: string; at: string; shared?: boolean }[];
   history: { at: string; by: string; action: string; note: string | null }[];
   me: { attendeeId: string; rsvp: string; attendance: string | null; signStatus: string; locked: boolean } | null;
   can: { manage: boolean; approve: boolean; editPlan: boolean; editAgenda: boolean; conduct: boolean; rsvp: boolean; checkIn: boolean; sign: boolean };
@@ -43,7 +43,7 @@ const L = ref<Lookups | null>(null);
 const error = ref('');
 const busy = ref(false);
 const tab = ref(String(route.query.tab ?? ''));
-const modal = ref<'' | 'plan' | 'decide' | 'cancel' | 'rsvp' | 'guest' | 'item' | 'rec' | 'recall' | 'finalize' | 'wet' | 'link'>('');
+const modal = ref<'' | 'plan' | 'decide' | 'cancel' | 'rsvp' | 'guest' | 'item' | 'rec' | 'recall' | 'finalize' | 'wet' | 'link' | 'invite'>('');
 const f = reactive({
   note: '', decision: 'approve' as 'approve' | 'return', rsvp: 'accepted' as 'accepted' | 'declined' | 'tentative',
   plan: { title: '', meetingType: 'ordinary', mode: 'in_person', location: '', onlineLink: '', meetingDate: '', startTime: '', endTime: '', objectives: '', isConfidential: false },
@@ -57,6 +57,25 @@ const f = reactive({
 const disc = reactive<Record<string, { discussion: string; status: string; dirty: boolean }>>({});
 const att = reactive<Record<string, string>>({});
 const link = ref<{ name: string; url: string; code: string; note: string } | null>(null);
+const invite = ref<{ name: string; url: string; note: string } | null>(null);
+const views = ref<{ name: string; action: string; actionLabel: string; fileName: string | null; at: string }[]>([]);
+/** رابط الدعوة الشخصي: يصدره أمين السر وينسخه للمدعو (الرابط الجديد يلغي السابق) */
+async function makeInvite(a: Att) {
+  if (a.hasInviteLink && !confirm(`لـ${a.name} رابط دعوة سارٍ. إصدار رابط جديد يلغي السابق. متابعة؟`)) return;
+  busy.value = true;
+  try {
+    const r = await api<{ name: string; url: string; note: string }>(`/meetings/m/${props.id}/attendees/${a.id}/invite-link`, { method: 'POST' });
+    // رابط نسبي إن لم يُضبط دومين النظام في الخادم: يُكمل بعنوان الصفحة الحالية
+    invite.value = { ...r, url: r.url.startsWith('/') ? `${window.location.origin}${r.url}` : r.url };
+    modal.value = 'invite';
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+const INVITE_OPEN = ['scheduled', 'in_progress', 'held', 'signing', 'adopted'];
 const wetInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 
@@ -69,6 +88,7 @@ async function load() {
     f.minutes.opening = m.value.minutes.opening ?? '';
     f.minutes.closing = m.value.minutes.closing ?? '';
     if (!tab.value) tab.value = ['in_progress', 'held'].includes(m.value.status) ? 'agenda' : ['signing', 'adopted'].includes(m.value.status) ? 'minutes' : 'plan';
+    views.value = m.value.can.manage && m.value.status !== 'draft' ? await api<typeof views.value>(`/meetings/m/${props.id}/invite-views`).catch(() => []) : [];
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -274,9 +294,23 @@ const show = (x: typeof modal.value) => { f.note = ''; modal.value = x; };
         <section class="card pm-panel">
           <h2 style="display: flex; justify-content: space-between">المرفقات <button v-if="m.can.manage && m.status !== 'cancelled'" class="btn btn-sm" :disabled="busy" @click="fileInput?.click()">+ إرفاق</button></h2>
           <input ref="fileInput" type="file" hidden accept=".pdf,image/*" @change="upload('/attachments', ($event.target as HTMLInputElement).files?.[0], 'أُرفق الملف')" />
-          <button v-for="a in m.attachments" :key="a.id" class="btn" style="display: flex; justify-content: space-between; width: 100%; margin-bottom: 6px" @click="openFile(a.id)">
-            <span>📎 {{ a.name }}</span><small class="pm-muted">{{ a.byName }}</small></button>
+          <div v-for="a in m.attachments" :key="a.id" style="display: flex; gap: 6px; margin-bottom: 6px; align-items: stretch">
+            <button class="btn" style="display: flex; justify-content: space-between; flex: 1; min-width: 0" @click="openFile(a.id)">
+              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">📎 {{ a.name }}</span><small class="pm-muted">{{ a.byName }}</small></button>
+            <button v-if="m.can.manage" class="btn btn-sm" :disabled="busy" :title="a.shared ? 'يظهر في صفحة الدعوة. اضغط لإخفائه' : 'داخلي. اضغط لإظهاره للمدعوين'"
+              :style="a.shared ? 'background: #ecfdf5; color: #047857' : ''" @click="call(`/attachments/${a.id}/share`, { shared: !a.shared }, a.shared ? 'أصبح الملف داخليًا' : 'سيظهر الملف للمدعوين', 'PUT')">
+              {{ a.shared ? '✓ للمدعوين' : 'داخلي' }}</button>
+            <span v-else-if="a.shared" class="pm-pill" style="--c: #10b981; align-self: center">للمدعوين</span>
+          </div>
           <p v-if="!m.attachments.length" class="pm-muted">لا توجد مرفقات. أرفق العروض والتقارير التي تُناقش.</p>
+          <p v-else-if="m.can.manage" class="pm-muted" style="font-size: .78rem; margin: 4px 0 0">الملفات داخلية حتى تختار «للمدعوين»، فتظهر في صفحة الدعوة الشخصية لكل مدعو، ومنهم من هم خارج النظام.</p>
+        </section>
+        <section v-if="m.can.manage && m.status !== 'draft'" class="card pm-panel">
+          <h2>الاطلاع على صفحة الدعوة <b class="pm-muted" style="font-size: .85rem">{{ views.length }}</b></h2>
+          <p v-if="!views.length" class="pm-muted">لم يفتح أحد صفحة الدعوة بعد. تصل الروابط مع الدعوة، ويمكنك إصدار رابط لأي مدعو من تبويب «المدعوون والحضور».</p>
+          <div v-for="(v, i) in views.slice(0, 40)" :key="i" style="display: flex; justify-content: space-between; gap: 8px; font-size: .84rem; padding: 4px 0; border-bottom: 1px dashed var(--border)">
+            <span><b>{{ v.name }}</b> · {{ v.actionLabel }}<template v-if="v.fileName">: {{ v.fileName }}</template></span><small class="pm-muted">{{ fmtDateTime(v.at) }}</small>
+          </div>
         </section>
       </div>
 
@@ -303,6 +337,7 @@ const show = (x: typeof modal.value) => { f.note = ''; modal.value = x; };
                 <span v-if="a.signStatus !== 'none'" class="pm-pill" :style="{ '--c': SIGN_COLOR[a.signStatus] }">{{ a.signLabel }}</span>
               </div>
             </div>
+            <button v-if="m.can.manage && INVITE_OPEN.includes(m.status) && !a.userId" class="btn btn-sm" :disabled="busy" :title="a.hasInviteLink ? 'له رابط دعوة سارٍ. اضغط لإصدار رابط جديد' : 'إصدار رابط دعوة شخصي'" @click="makeInvite(a)">🔗{{ a.hasInviteLink ? ' ✓' : '' }}</button>
             <select v-if="m.can.conduct" v-model="att[a.id]" class="input" style="width: 120px">
               <option value="">—</option><option value="present">حاضر</option><option value="remote">عن بعد</option><option value="excused">غائب بعذر</option><option value="absent">غائب</option>
             </select>
@@ -551,6 +586,13 @@ const show = (x: typeof modal.value) => { f.note = ''; modal.value = x; };
           <div class="modal-actions"><button class="btn" @click="modal = ''">إلغاء</button></div>
         </template>
 
+        <template v-else-if="modal === 'invite' && invite">
+          <h2>رابط دعوة {{ invite.name }}</h2>
+          <p class="alert" style="background: #fff7ed; color: #9a3412">{{ invite.note }}</p>
+          <label class="field"><span>الرابط</span>
+            <div style="display: flex; gap: 6px"><input :value="invite.url" class="input" dir="ltr" readonly /><button class="btn" @click="copy(invite.url)">نسخ</button></div></label>
+          <div class="modal-actions"><button class="btn btn-primary" @click="modal = ''; invite = null">تم</button></div>
+        </template>
         <template v-else-if="modal === 'link' && link">
           <h2>رابط توقيع {{ link.name }}</h2>
           <p class="alert" style="background: #fff7ed; color: #9a3412">{{ link.note }}</p>

@@ -1,9 +1,9 @@
 import {
-  Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors,
+  Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res, StreamableFile, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
 import { AuthUser, CurrentOrgUser, CurrentUser, OrgUser, RequirePermissions } from '../auth/decorators';
 import { CORE_PERMISSIONS } from '../core.manifest';
@@ -195,6 +195,14 @@ export class SupportDeskController {
   @RequirePermissions(SUPPORT_PERMISSIONS.manage)
   updateMember(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMemberDto) {
     return this.desk.updateMember(actor, id, dto);
+  }
+
+  @Post('team/:id/two-factor/reset')
+  @RequirePermissions(SUPPORT_PERMISSIONS.manage)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(200)
+  memberTwoFactorReset(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.desk.memberTwoFactorReset(actor, id, { ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
   }
 
   @Post('team/:id/temp-password/email')
