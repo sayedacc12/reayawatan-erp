@@ -335,4 +335,56 @@ describe('Comms, tasks and meetings', () => {
     await http.post(`${M}/m/${quiet.id}/cancel`).set(as(tok.admin)).send({ note: 'تأجيل' }).expect(201);
     expect(await kinds(quiet.refNo)).toEqual([]);
   });
+  it('dissolving a body: deleted if it never met, ended (kept with its archive) if it has meetings', async () => {
+    const make = async (code: string) => (await http.post(`${M}/bodies`).set(as(tok.admin)).send({
+      kind: 'committee', code, name: `لجنة ${code}`, quorumPercent: 50, isConfidential: false, isActive: true,
+      members: [{ type: 'user', userId: uid.manager, role: 'chair', voting: true }],
+    }).expect(201)).body;
+    // لجنة شُكلت بالخطأ ولم تجتمع: تُحذف، ولا يحذفها من لا يملك الصلاحية
+    const empty = await make('CMT-X');
+    await http.delete(`${M}/bodies/${empty.id}`).set(as(tok.outsider)).expect(403);
+    await http.delete(`${M}/bodies/${empty.id}`).set(as(tok.admin)).expect(200);
+    const after = (await http.get(`${M}/bodies`).set(as(tok.admin)).expect(200)).body;
+    expect(after.map((b: { id: string }) => b.id)).not.toContain(empty.id);
+    // الحذف ناعم: يبقى السجل بمن حذف ولقطة الأعضاء، ويتحرر الرمز لجهة جديدة
+    const raw = new DataSource({ type: 'postgres', url: DB });
+    await raw.initialize();
+    const [gone] = await raw.query('SELECT code, deleted_at, history FROM mtg_bodies WHERE id = $1', [empty.id]);
+    expect(gone.deleted_at).toBeTruthy();
+    expect(gone.history.map((h: { action: string }) => h.action)).toEqual(['create', 'delete']);
+    expect(JSON.parse(gone.history[1].note).before).toMatchObject({ code: 'CMT-X', members: [expect.objectContaining({ userId: uid.manager })] });
+    await http.delete(`${M}/bodies/${empty.id}`).set(as(tok.admin)).expect(404);
+    await make('CMT-X');
+
+    // لجنة لها اجتماع: لا تُحذف، ولا يُنهى تشكيلها واجتماعها لم يُعقد، ثم يُنهى بعد إلغائه ويبقى الاجتماع
+    const used = await make('CMT-Y');
+    const mt = (await http.post(M).set(as(tok.admin)).send({
+      bodyId: used.id, title: 'اجتماع اللجنة', meetingType: 'ordinary', mode: 'in_person', location: 'المقر', meetingDate: inDays(3), startTime: '10:00',
+    }).expect(201)).body;
+    // جمعية أخرى لا ترى الجهة ولا تلغيها
+    const platform = await login('admin', 'Platform123');
+    await http.post('/api/platform/organizations').set(as(platform)).send({
+      name: 'جمعية أخرى', slug: 'other-mtg', adminFullName: 'مدير أخرى', adminEmail: 'other-mtg@test.org', adminPassword: 'Admin12345',
+    }).expect(201);
+    const other = await login('other-mtg@test.org', 'Admin12345', 'other-mtg');
+    await http.delete(`${M}/bodies/${used.id}`).set(as(other)).expect(404);
+    await http.post(`${M}/bodies/${used.id}/end`).set(as(other)).expect(404);
+    const del = await http.delete(`${M}/bodies/${used.id}`).set(as(tok.admin)).expect(409);
+    expect(del.body.message).toContain('أنهِ تشكيلها');
+    await http.post(`${M}/bodies/${used.id}/end`).set(as(tok.admin)).expect(400);
+    await http.post(`${M}/m/${mt.id}/cancel`).set(as(tok.admin)).send({ note: 'حُلّت اللجنة' }).expect(201);
+    await http.post(`${M}/bodies/${used.id}/end`).set(as(tok.outsider)).expect(403);
+    const ended = (await http.post(`${M}/bodies/${used.id}/end`).set(as(tok.admin)).expect(201)).body;
+    expect(ended.isActive).toBe(false);
+    expect(ended.termEnd).toBeTruthy();
+    await http.post(`${M}/bodies/${used.id}/end`).set(as(tok.admin)).expect(400);
+    const [endRow] = await raw.query('SELECT history FROM mtg_bodies WHERE id = $1', [used.id]);
+    expect(endRow.history.at(-1)).toMatchObject({ action: 'end', by: expect.any(String) });
+    await raw.destroy();
+    await http.get(`${M}/m/${mt.id}`).set(as(tok.admin)).expect(200);
+    // الجهة الموقوفة لا يُخطط لها اجتماع جديد
+    await http.post(M).set(as(tok.admin)).send({
+      bodyId: used.id, title: 'اجتماع بعد الحل', meetingType: 'ordinary', mode: 'in_person', location: 'المقر', meetingDate: inDays(4), startTime: '10:00',
+    }).expect(400);
+  });
 });

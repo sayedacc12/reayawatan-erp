@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
-import { CurrentOrgUser, OrgUser, Public, RequirePermissions } from '../../core/auth/decorators';
+import { CurrentOrgUser, OrgUser, Public, RequireAnyPermission, RequirePermissions } from '../../core/auth/decorators';
 import { MAX_UPLOAD_BYTES } from '../../core/files/file-store.service';
 import { MeetingsInsights } from './insights.service';
 import {
@@ -87,14 +87,24 @@ export class MeetingsController {
     return this.meetings.bodies(a, kind || undefined);
   }
 
-  @Post('bodies')
+  @Post('bodies') @RequireAnyPermission(P.manage, P.teamsManage)
   createBody(@CurrentOrgUser() a: OrgUser, @Body() dto: BodyDto) {
     return this.meetings.saveBody(a, null, dto);
   }
 
-  @Put('bodies/:id')
+  @Put('bodies/:id') @RequireAnyPermission(P.manage, P.teamsManage)
   updateBody(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string, @Body() dto: BodyDto) {
     return this.meetings.saveBody(a, id, dto);
+  }
+
+  @Delete('bodies/:id') @RequireAnyPermission(P.manage, P.teamsManage)
+  removeBody(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string) {
+    return this.meetings.removeBody(a, id);
+  }
+
+  @Post('bodies/:id/end') @RequireAnyPermission(P.manage, P.teamsManage)
+  endBody(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string) {
+    return this.meetings.endBody(a, id);
   }
 
   // ---------------- الاجتماعات ----------------

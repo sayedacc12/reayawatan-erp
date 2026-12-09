@@ -114,6 +114,14 @@ export class MtgBody {
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive!: boolean;
 
+  /** من أنشأ الجهة أو عدّلها أو أنهى تشكيلها أو حذفها، وما تغيّر */
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  history!: HistoryEntry[];
+
+  /** حذف ناعم لجهة لم تعقد أي اجتماع: تختفي من الشاشات ويبقى سجلها */
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt!: Date | null;
+
   @Column({ name: 'created_by_id', type: 'uuid', nullable: true })
   createdById!: string | null;
 

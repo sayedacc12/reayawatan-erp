@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { api } from '../../../api';
+import { ApiError, api } from '../../../api';
 import { useToast } from '../../../stores/toast';
 import PersonPicker from '../../comms/components/PersonPicker.vue';
 import { KINDS, ROLES, fmtDate, kindOf, loadLookups, type Body, type BodyMember, type Lookups } from '../lib';
@@ -15,6 +15,7 @@ const rows = ref<Body[]>([]);
 const error = ref('');
 const kind = ref('');
 const editing = ref<string | null>(null);
+const editingBody = ref<Body | null>(null);
 const show = ref(false);
 const busy = ref(false);
 const f = reactive({
@@ -39,6 +40,7 @@ const kindsAllowed = computed(() => KINDS.filter((k) => L.value?.can.manage || k
 
 function open(b?: Body) {
   editing.value = b?.id ?? null;
+  editingBody.value = b ?? null;
   Object.assign(f, b
     ? { kind: b.kind, code: b.code, name: b.name, description: b.description ?? '', unitId: b.unitId ?? '', approverUserId: b.approverUserId, secretaryUserId: b.secretaryUserId,
         members: b.members.map((m) => ({ ...m })), quorumPercent: b.quorumPercent, isConfidential: b.isConfidential, termStart: b.termStart ?? '', termEnd: b.termEnd ?? '', isActive: b.isActive }
@@ -66,6 +68,39 @@ async function save() {
     };
     await api(editing.value ? `/meetings/bodies/${editing.value}` : '/meetings/bodies', { method: editing.value ? 'PUT' : 'POST', json });
     toast.success('حُفظت الجهة');
+    show.value = false;
+    await load();
+  } catch (e) {
+    toast.error((e as Error).message);
+  } finally {
+    busy.value = false;
+  }
+}
+/**
+ * إلغاء التشكيل: جهة بلا اجتماعات تُحذف نهائيًا، وجهة لها اجتماعات يُنهى تشكيلها (تُوقف وتُغلق دورتها)
+ * وتبقى اجتماعاتها ومحاضرها وقراراتها محفوظة.
+ */
+async function endFormation() {
+  const b = editingBody.value;
+  if (!b) return;
+  busy.value = true;
+  try {
+    if (!b.stats.total) {
+      if (!confirm(`إلغاء تشكيل «${b.name}» وحذفه نهائيًا؟ لا يمكن التراجع عن هذا.`)) return;
+      try {
+        await api(`/meetings/bodies/${b.id}`, { method: 'DELETE' });
+        toast.success('أُلغي التشكيل وحُذف');
+        show.value = false;
+        await load();
+        return;
+      } catch (e) {
+        // للجهة اجتماعات ملغاة: لا تُحذف، فننتقل إلى إنهاء التشكيل
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        if (!confirm(`${e.message}\n\nإنهاء التشكيل الآن؟`)) return;
+      }
+    } else if (!confirm(`لهذه الجهة ${b.stats.total} اجتماعًا، فلا يُحذف تشكيلها حفاظًا على المحاضر والقرارات.\n\nإنهاء تشكيل «${b.name}»؟ ستُوقف الجهة وتُغلق دورتها بتاريخ اليوم، ويبقى أرشيف اجتماعاتها كما هو.`)) return;
+    await api(`/meetings/bodies/${b.id}/end`, { method: 'POST' });
+    toast.success('أُنهي التشكيل وأُوقفت الجهة');
     show.value = false;
     await load();
   } catch (e) {
@@ -170,7 +205,11 @@ async function save() {
           <button v-if="f.kind === 'general_assembly'" type="button" class="btn btn-sm mt-glow" @click="importAssembly">استيراد كل أعضاء الجمعية العمومية</button>
         </div>
         <p class="pm-muted" style="font-size: .8rem">الأعضاء من خارج النظام يوقّعون المحضر برابط شخصي ورمز تحقق يصلهم من أمين السر.</p>
-        <div class="modal-actions"><button class="btn btn-primary" :disabled="busy">حفظ</button><button type="button" class="btn" @click="show = false">إلغاء</button></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" :disabled="busy">حفظ</button><button type="button" class="btn" @click="show = false">إغلاق</button>
+          <button v-if="editingBody && editingBody.isActive" type="button" class="btn btn-danger" style="margin-inline-start: auto" :disabled="busy" @click="endFormation">إلغاء التشكيل</button>
+          <button v-else-if="editingBody && !editingBody.stats.total" type="button" class="btn btn-danger" style="margin-inline-start: auto" :disabled="busy" @click="endFormation">حذف التشكيل</button>
+        </div>
       </form>
     </div>
   </div>
