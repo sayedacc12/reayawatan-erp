@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/main';
 import { MailService } from '../src/core/mail/mail.service';
+import { WebsiteMailScreen1798520000000 } from '../src/migrations/1798520000000-WebsiteMailScreen';
 
 /**
  * بريد رعاية وطن من داخل الشركة: في وضع الشركة الواحدة لا يوجد مدير منصة،
@@ -61,6 +62,19 @@ describe('Reaya Watan company mail screen', () => {
     for (const k of ['MAIL_TRANSPORT', 'MAIL_FROM', 'COMPANY_SLUG']) delete process.env[k];
     await app.get(DataSource).destroy();
     await app.close();
+  });
+
+  it('adds the screen to a company whose allowed screens were set before the update', async () => {
+    const db = app.get(DataSource);
+    await db.query(`UPDATE organizations SET allowed_screens = '["/website", "/website/settings"]'::jsonb WHERE slug = 'reayawatan'`);
+    await http.get('/api/website/mail').set(as(director)).expect(403); // مخفية وصلاحيتها مسحوبة قبل الترحيل
+    const qr = db.createQueryRunner();
+    await new WebsiteMailScreen1798520000000().up(qr);
+    await qr.release();
+    const [org] = await db.query(`SELECT allowed_screens FROM organizations WHERE slug = 'reayawatan'`);
+    expect(org.allowed_screens).toContain('/website/mail');
+    await http.get('/api/website/mail').set(as(director)).expect(200);
+    await db.query(`UPDATE organizations SET allowed_screens = NULL WHERE slug = 'reayawatan'`);
   });
 
   it('shows the director the mail status with the approved company defaults', async () => {
