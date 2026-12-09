@@ -6,7 +6,7 @@ import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import WorkflowBar from '../components/WorkflowBar.vue';
-import { EFFECTIVENESS, fmtDate, FREQUENCIES, loadConfig, loadLookups, P, RESULTS, todayStr, type Lookups, type RiskConfig } from '../lib';
+import { EFFECTIVENESS, fmtDate, FREQUENCIES, loadConfig, loadLookups, P, RESULTS, todayStr, type Lookups, type RiskConfig, formFields } from '../lib';
 import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
@@ -43,7 +43,7 @@ function edit(o?: any) {
 }
 async function save() {
   try {
-    const { show: _s, id, ...json } = form;
+    const { id, ...json } = formFields(form, blank());
     const o = await api<any>(id ? `/risk/obligations/${id}` : '/risk/obligations', { method: id ? 'PATCH' : 'POST', json: { ...json, nextDueDate: json.nextDueDate || null, riskId: json.riskId || null } });
     form.show = false;
     sel.value = o;
@@ -59,7 +59,7 @@ function openAsm(a?: any) {
 }
 async function saveAsm() {
   try {
-    const { show: _s, id, ...json } = asm;
+    const { show: _s, id, ...json } = formFields(asm, { show: false, id: '', assessmentDate: '', result: '', evidence: '', gaps: '', correctiveAction: '', actionOwner: '', actionDueDate: '', actionDone: false });
     sel.value = await api(id ? `/risk/assessments/${id}` : `/risk/obligations/${sel.value.id}/assessments`, { method: id ? 'PATCH' : 'POST', json: { ...json, actionDueDate: json.actionDueDate || null } });
     asm.show = false;
     toast.success('حُفظ التقييم');

@@ -7,7 +7,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import RiskPicker from '../components/RiskPicker.vue';
 import WorkflowBar from '../components/WorkflowBar.vue';
-import { fmtDateTime, loadLookups, P, SEVERITY, TEAM_KINDS, type Lookups } from '../lib';
+import { fmtDateTime, loadLookups, P, SEVERITY, TEAM_KINDS, type Lookups, formFields } from '../lib';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -55,7 +55,7 @@ function togglePerm(code: string) {
 }
 async function save() {
   try {
-    const json = { ...form, members: form.members.map((m) => ({ ...m, userId: m.userId || null })) };
+    const json = { ...formFields(form, blank()), members: form.members.map((m) => ({ ...m, userId: m.userId || null })) };
     const t = await api<any>(isNew.value ? '/risk/crisis-teams' : `/risk/crisis-teams/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success('حُفظ تشكيل الفريق');
     if (isNew.value) router.replace(`/risk/crisis/${t.id}`);

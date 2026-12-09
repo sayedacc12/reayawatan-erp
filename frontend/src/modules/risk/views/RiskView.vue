@@ -8,8 +8,7 @@ import { useToast } from '../../../stores/toast';
 import HeatMap from '../components/HeatMap.vue';
 import WorkflowBar from '../components/WorkflowBar.vue';
 import {
-  ACTION_STATUS, EFFECTIVENESS, fmtDate, levelOf, loadConfig, loadLookups, P, RESULTS, RISK_STATES, SOURCES, todayStr, TREATMENTS, personHint, type Lookups, type RiskConfig,
-} from '../lib';
+  ACTION_STATUS, EFFECTIVENESS, fmtDate, levelOf, loadConfig, loadLookups, P, RESULTS, RISK_STATES, SOURCES, todayStr, TREATMENTS, personHint, type Lookups, type RiskConfig, formFields } from '../lib';
 import '../../../shared/module.css';
 import '../risk.css';
 
@@ -58,7 +57,7 @@ onMounted(async () => {
 });
 async function save() {
   try {
-    const json = { ...form, unitId: form.unitId || null, targetScore: form.targetScore || null };
+    const json = { ...formFields(form, blank()), unitId: form.unitId || null, targetScore: form.targetScore || null };
     const r = await api<any>(isNew.value ? '/risk/risks' : `/risk/risks/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success(isNew.value ? `سُجّل الخطر ${r.code}` : 'حُفظ الخطر');
     if (isNew.value) router.replace(`/risk/register/${r.id}`);

@@ -7,7 +7,7 @@ import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import RiskPicker from '../components/RiskPicker.vue';
 import WorkflowBar from '../components/WorkflowBar.vue';
-import { BIA_IMPACTS, DEP_KINDS, hours, loadLookups, P, type Lookups } from '../lib';
+import { BIA_IMPACTS, DEP_KINDS, hours, loadLookups, P, type Lookups, formFields } from '../lib';
 import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
@@ -43,7 +43,7 @@ onMounted(async () => {
 });
 async function save() {
   try {
-    const json = { ...form, lastTestDate: form.lastTestDate || null, rpoHours: form.rpoHours ?? null };
+    const json = { ...formFields(form, blank()), lastTestDate: form.lastTestDate || null, rpoHours: form.rpoHours ?? null };
     const b = await api<any>(isNew.value ? '/risk/continuity' : `/risk/continuity/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success('حُفظ التحليل والخطة');
     if (isNew.value) router.replace(`/risk/continuity/${b.id}`);

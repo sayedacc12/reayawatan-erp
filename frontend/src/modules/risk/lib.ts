@@ -29,6 +29,13 @@ export async function loadConfig(force = false) {
   if (!cfgCache.value || force) cfgCache.value = await api<ConfigPayload>('/risk/config');
   return cfgCache.value;
 }
+/**
+ * حقول النموذج وحدها عند الحفظ: نموذج التعديل يُعبأ من بيانات العنصر كاملة (الرمز والحالة والدرجات المحسوبة ...)،
+ * والخادم يرفض أي حقل غير متوقع، فيُرسل ما في القالب الفارغ للنموذج فقط.
+ */
+export function formFields<T extends object>(form: Record<string, any>, template: T): T {
+  return Object.fromEntries(Object.keys(template).map((k) => [k, form[k]])) as T;
+}
 export const loadLookups = () => api<Lookups>('/risk/lookups');
 
 /** وصف الموظف في قائمة اختيار المالك: المسمى والإدارة */

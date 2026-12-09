@@ -46,7 +46,11 @@ const addItem = (factor: string) => form.items.push({ factor, text: '', impact: 
 const riskCode = (id: string | null) => data.value?.risks?.find((r: any) => r.id === id)?.code;
 async function save() {
   try {
-    const json = { ...form, scope: form.scope || null, summary: form.summary || null, strategies: form.kind === 'swot' ? form.strategies.filter((s) => s.text.trim()) : [] };
+    const json = {
+      ...form, scope: form.scope || null, summary: form.summary || null,
+      // ربط العامل بالخطر (riskId) يحفظه الخادم، فلا يُرسل مع العوامل
+      items: form.items.map((i: any) => ({ id: i.id, factor: i.factor, text: i.text, impact: i.impact, likelihood: i.likelihood, trend: i.trend ?? null, note: i.note ?? null })),
+      strategies: form.kind === 'swot' ? form.strategies.filter((s) => s.text.trim()) : [] };
     const a = await api<any>(isNew.value ? '/risk/analyses' : `/risk/analyses/${props.id}`, { method: isNew.value ? 'POST' : 'PATCH', json });
     toast.success('حُفظ التحليل');
     if (isNew.value) router.replace(`/risk/analysis/${a.id}`);

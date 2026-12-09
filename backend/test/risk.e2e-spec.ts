@@ -169,6 +169,17 @@ describe('Risk, change and compliance', () => {
     await http.post(`${R}/analyses/${swot.body.id}/to-risk`).set(as(admin)).send({ itemId: swot.body.items[0].id, category: 'strategic' }).expect(400);
   });
 
+  it('editing a risk sends the form fields only (the full record is rejected)', async () => {
+    const full = (await http.get(`${R}/risks/${ids.risk2}`).set(as(admin)).expect(200)).body;
+    // نفس حقول نموذج صفحة الخطر في الواجهة (blank في RiskView.vue)
+    const keys = ['title', 'description', 'source', 'category', 'productName', 'unitId', 'ownerName', 'causes', 'consequences', 'inherentLikelihood', 'inherentImpact',
+      'residualLikelihood', 'residualImpact', 'targetScore', 'treatment', 'treatmentNote', 'actions', 'kris', 'riskState', 'identifiedDate'];
+    await http.patch(`${R}/risks/${ids.risk2}`).set(as(admin)).send(full).expect(400);
+    const form = Object.fromEntries(keys.map((k) => [k, full[k]]));
+    const saved = await http.patch(`${R}/risks/${ids.risk2}`).set(as(admin)).send({ ...form, ownerName: null, causes: 'سبب مضاف بعد التعديل' }).expect(200);
+    expect(saved.body.causes).toBe('سبب مضاف بعد التعديل');
+  });
+
   it('risk register report filters by risk owner', async () => {
     const def = (await http.get('/api/reports/def/risk.register').set(as(admin)).expect(200)).body;
     const owner = def.filters.find((f: { key: string }) => f.key === 'owner');

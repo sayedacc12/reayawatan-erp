@@ -5,7 +5,7 @@ import { api } from '../../../api';
 import { useSession } from '../../../stores/session';
 import { useToast } from '../../../stores/toast';
 import RiskPicker from '../components/RiskPicker.vue';
-import { CONTROL_TYPES, EFFECTIVENESS, fmtDate, FREQUENCIES, loadLookups, P, type Lookups } from '../lib';
+import { CONTROL_TYPES, EFFECTIVENESS, fmtDate, FREQUENCIES, loadLookups, P, type Lookups, formFields } from '../lib';
 import PeopleList from '../components/PeopleList.vue';
 import '../../../shared/module.css';
 import '../risk.css';
@@ -27,7 +27,7 @@ function open(c?: any) {
 }
 async function save() {
   try {
-    const { show: _s, id, ...json } = form;
+    const { id, ...json } = formFields(form, blank());
     await api(id ? `/risk/controls/${id}` : '/risk/controls', { method: id ? 'PATCH' : 'POST', json: { ...json, lastTestDate: json.lastTestDate || null } });
     form.show = false;
     toast.success('حُفظ الضابط');
