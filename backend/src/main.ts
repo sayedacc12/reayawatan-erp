@@ -3,6 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { arabicValidationFactory } from './core/validation-messages';
 
 export function configureApp(app: NestExpressApplication) {
   app.setGlobalPrefix('api');
@@ -12,7 +13,7 @@ export function configureApp(app: NestExpressApplication) {
   // ويضع عنوان المتصل، و nginx يضيف عنوان Caddy، فيكون req.ip هو العميل الحقيقي ولا يمكن تزويره.
   // قبل ذلك كانت كل الطلبات في الإنتاج تظهر بعنوان Caddy، فيصبح حد محاولات الدخول مشتركًا بين الجميع.
   app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, exceptionFactory: arabicValidationFactory }));
   return app;
 }
 
