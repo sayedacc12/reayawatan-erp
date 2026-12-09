@@ -5,6 +5,7 @@ import { mailLayout, publicOrigin } from '../../core/mail/mail-templates';
 import { MessagingService } from '../../core/messaging/messaging.service';
 import { MessagingEvent } from '../../core/messaging/messaging.entity';
 import { HistoryEntry, MtgAgendaItem, MtgAttendee, MtgBody, MtgMeeting } from './entities/meetings.entity';
+import { MeetingInvitees } from './invitee.service';
 import { MODE_AR, MeetingsCore, ROLE_AR, addDays, signCredentials, today } from './meetings-core.service';
 
 const TICK_MS = 30 * 60_000;
@@ -58,7 +59,10 @@ export class MeetingsNotifier implements OnApplicationBootstrap, OnApplicationSh
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly db: DataSource, private readonly core: MeetingsCore, private readonly mail: MailService, private readonly messaging: MessagingService) {}
+  constructor(
+    private readonly db: DataSource, private readonly core: MeetingsCore, private readonly mail: MailService, private readonly messaging: MessagingService,
+    private readonly invitees: MeetingInvitees,
+  ) {}
 
   onApplicationBootstrap() {
     if (process.env.JEST_WORKER_ID || process.env.MEETINGS_WORKER === 'off') return;
@@ -137,21 +141,37 @@ export class MeetingsNotifier implements OnApplicationBootstrap, OnApplicationSh
         : reason === 'reschedule' ? { title: 'تغيير موعد اجتماع', lead: `تغيّر موعد اجتماع «${m.title}» لـ${body.name}. نأمل تأكيد حضوركم من جديد.` }
           : { title: 'إلغاء اجتماع', lead: `نعتذر عن إلغاء اجتماع «${m.title}» لـ${body.name} المقرر ${when}.` };
       let sent = 0;
-      for (const c of await this.contacts(org, attendees)) {
+      const contacts = await this.contacts(org, attendees);
+      // رابط شخصي لكل مدعو له بريد أو جوال: صفحة فيها الموعد وجدول الأعمال والملفات المتاحة والرد على الدعوة.
+      // الدعوة الجديدة وتغيير الموعد يصدران روابط جديدة تلغي السابقة
+      const links = reason === 'cancel' || !origin ? new Map<string, string>() : await this.db.transaction(async (em) => {
+        const locked = await em.getRepository(MtgMeeting).findOne({ where: { id: m.id, organizationId: org }, lock: { mode: 'pessimistic_write' } });
+        if (!locked || locked.status !== 'scheduled') return new Map<string, string>();
+        // الرابط يصل بالبريد (والرسالة النصية لغير السري)، فلا يُصدر لمن لا تصله رسالة حتى لا يُلغى رابط أرسله أمين السر يدويًا
+        const mailOk = await this.mail.ready('meetings');
+        const smsOk = !locked.isConfidential && (await this.messaging.ready(org, 'meetingInvite'));
+        return this.invitees.issue(em, locked, contacts.filter((c) => (c.email && mailOk) || (c.mobile && smsOk)).map((c) => c.a.id));
+      });
+      for (const c of contacts) {
         const facts = reason === 'cancel' ? [{ label: 'رقم الاجتماع', value: m.refNo, ltr: true }] : [
           { label: 'الجهة', value: body.name }, { label: 'رقم الاجتماع', value: m.refNo, ltr: true }, { label: 'الموعد', value: when },
           { label: 'طريقة الانعقاد', value: MODE_AR[m.mode] }, { label: 'المكان أو الرابط', value: this.where(m) }, { label: 'صفتكم', value: ROLE_AR[c.a.role] ?? '' },
           ...(items.length ? [{ label: 'جدول الأعمال', value: items.map((i) => `${i.seq}. ${i.title}`).join('  ') }] : []),
         ];
-        const button = c.a.userId && origin && reason !== 'cancel' ? { label: 'عرض الاجتماع وتأكيد الحضور', url: `${origin}/meetings/m/${m.id}` } : undefined;
+        const personal = links.get(c.a.id);
+        const button = personal ? { label: 'تفاصيل الاجتماع والملفات وتأكيد الحضور', url: personal }
+          : c.a.userId && origin && reason !== 'cancel' ? { label: 'عرض الاجتماع وتأكيد الحضور', url: `${origin}/meetings/m/${m.id}` } : undefined;
         sent += await this.send(org, c, 'meetingInvite', {
           title: head.title, subject: `${head.title}: ${this.label(m)}`, greeting: `السلام عليكم ${c.a.name}`, paragraphs: [head.lead], facts, button,
           links: reason === 'cancel' ? undefined : calendarLinks(m, details),
-          note: m.isConfidential ? 'اجتماع سري: تفاصيل جدول الأعمال في النظام فقط.' : c.a.userId ? undefined : 'للاعتذار أو الاستفسار تواصلوا مع أمين سر الجهة.',
+          note: m.isConfidential
+            ? (personal ? 'اجتماع سري: يطلب الرابط رمز تحقق يصلكم عند فتحه. الرابط شخصي فلا تشاركوه.' : 'اجتماع سري: تفاصيل جدول الأعمال في النظام فقط.')
+            : personal ? 'الرابط شخصي لكم، فلا تشاركوه.' : c.a.userId ? undefined : 'للاعتذار أو الاستفسار تواصلوا مع أمين سر الجهة.',
         }, {
-          text: `${head.title}: ${this.label(m)} - ${reason === 'cancel' ? 'أُلغي' : `${when}، ${this.where(m)}`}`,
+          text: `${head.title}: ${this.label(m)} - ${reason === 'cancel' ? 'أُلغي' : `${when}، ${this.where(m)}`}${personal && !m.isConfidential ? ` - التفاصيل: ${personal}` : ''}`,
           params: [c.a.name, this.label(m), reason === 'cancel' ? 'أُلغي الاجتماع' : when],
-        }, `mtg:${m.id}:${reason}:${reason === 'reschedule' ? `${m.meetingDate}-${m.startTime}` : '1'}`);
+        // كل تغيير موعد يصدر روابط جديدة، فيُرقّم مفتاحه حتى لا يمنع الإرسال تغييرٌ سابق إلى الموعد نفسه
+        }, `mtg:${m.id}:${reason}:${reason === 'reschedule' ? `${m.meetingDate}-${m.startTime}-${m.history.filter((h) => h.action === 'reschedule').length}` : '1'}`);
       }
       const action = reason === 'invite' ? NOTIFY.invite : reason === 'reschedule' ? NOTIFY.change : NOTIFY.cancel;
       await this.mark(org, m.id, action, `أُرسلت ${sent} رسالة`);

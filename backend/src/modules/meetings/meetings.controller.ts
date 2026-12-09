@@ -1,14 +1,15 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
-import { CurrentOrgUser, OrgUser, Public, RequireAnyPermission, RequirePermissions } from '../../core/auth/decorators';
+import { AuthenticatedOnly, CurrentOrgUser, OrgUser, Public, RequireAnyPermission, RequirePermissions } from '../../core/auth/decorators';
 import { MAX_UPLOAD_BYTES } from '../../core/files/file-store.service';
 import { MeetingsInsights } from './insights.service';
+import { MeetingInvitees } from './invitee.service';
 import {
-  AgendaItemDto, AttendanceDto, BodyDto, DecisionDto, DiscussionDto, GuestDto, MeetingDto, MinutesTextDto, NoteDto, PublicSignDto, RecommendationDto, RsvpDto,
-  SettingsDto, SignDto,
+  AgendaItemDto, AttendanceDto, BodyDto, DecisionDto, DiscussionDto, GuestDto, InviteCodeDto, InviteRsvpDto, MeetingDto, MinutesTextDto, NoteDto, PublicSignDto,
+  RecommendationDto, RsvpDto, SettingsDto, ShareFileDto, SignDto,
 } from './meetings.dto';
 import { KIND_AR, MeetingsCore, ROLE_AR } from './meetings-core.service';
 import { MEETINGS_PERMISSIONS as P } from './meetings.manifest';
@@ -39,6 +40,7 @@ export class MeetingsController {
     private readonly meetings: MeetingsService,
     private readonly minutes: MinutesService,
     private readonly insights: MeetingsInsights,
+    private readonly invitees: MeetingInvitees,
   ) {}
 
   @Get('dashboard')
@@ -63,7 +65,7 @@ export class MeetingsController {
     const s = await this.core.settings(a.organizationId);
     return {
       signDays: s.signDays, taskDays: s.taskDays, defaultQuorum: s.defaultQuorum, minutesFooter: s.minutesFooter,
-      notifyEnabled: s.notifyEnabled, remindDays: s.remindDays, signRemind: s.signRemind,
+      notifyEnabled: s.notifyEnabled, remindDays: s.remindDays, signRemind: s.signRemind, inviteLinkDays: s.inviteLinkDays,
     };
   }
 
@@ -76,6 +78,7 @@ export class MeetingsController {
       ...(dto.notifyEnabled !== undefined ? { notifyEnabled: dto.notifyEnabled } : {}),
       ...(dto.remindDays !== undefined ? { remindDays: dto.remindDays } : {}),
       ...(dto.signRemind !== undefined ? { signRemind: dto.signRemind } : {}),
+      ...(dto.inviteLinkDays !== undefined ? { inviteLinkDays: dto.inviteLinkDays } : {}),
     });
     return this.settings(a);
   }
@@ -240,6 +243,23 @@ export class MeetingsController {
     send(res, await this.meetings.attachment(a, id, fileId));
   }
 
+  // ---------------- صفحة الدعوة للمدعوين ----------------
+
+  @Put('m/:id/attachments/:fileId/share') @AuthenticatedOnly('أمين سر الاجتماع أو منشئه؛ تتحقق الخدمة من حق تنظيم الاجتماع')
+  shareFile(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string, @Param('fileId', uuid) fileId: string, @Body() dto: ShareFileDto) {
+    return this.invitees.share(a, id, fileId, dto.shared).then(() => this.meetings.get(a, id));
+  }
+
+  @Post('m/:id/attendees/:aid/invite-link') @AuthenticatedOnly('أمين سر الاجتماع أو منشئه؛ تتحقق الخدمة من حق تنظيم الاجتماع')
+  inviteLink(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string, @Param('aid', uuid) aid: string) {
+    return this.invitees.link(a, id, aid);
+  }
+
+  @Get('m/:id/invite-views') @AuthenticatedOnly('أمين سر الاجتماع أو منشئه؛ تتحقق الخدمة من حق تنظيم الاجتماع')
+  inviteViews(@CurrentOrgUser() a: OrgUser, @Param('id', uuid) id: string) {
+    return this.invitees.views(a, id);
+  }
+
   // ---------------- المحضر ----------------
 
   @Post('m/:id/minutes/issue')
@@ -301,5 +321,46 @@ export class PublicMinutesController {
   @Get('verify/:code')
   verify(@Param('code') code: string) {
     return this.minutes.verify(code.toUpperCase());
+  }
+}
+
+/** صفحة الدعوة الشخصية للمدعوين من داخل النظام وخارجه: برابط سري، والاجتماع السري برمز تحقق إضافي */
+@Public()
+@Throttle({ default: { limit: 30, ttl: 60_000 } })
+@Controller('public/meetings/invite')
+export class PublicInviteController {
+  constructor(private readonly invitees: MeetingInvitees) {}
+
+  @Get(':token')
+  view(@Param('token') token: string, @Headers('x-invite-session') session: string | undefined, @Req() req: Request) {
+    return this.invitees.view(token, session, req.ip ?? '');
+  }
+
+  @Post(':token/code')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  code(@Param('token') token: string) {
+    return this.invitees.sendCode(token);
+  }
+
+  @Post(':token/verify')
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  verify(@Param('token') token: string, @Body() dto: InviteCodeDto) {
+    return this.invitees.verify(token, dto.code);
+  }
+
+  @Get(':token/files/:fileId')
+  async file(@Param('token') token: string, @Param('fileId', uuid) fileId: string, @Headers('x-invite-session') session: string | undefined, @Req() req: Request, @Res() res: Response) {
+    const r = await this.invitees.file(token, session, fileId, req.ip ?? '');
+    res.setHeader('Content-Type', r.doc.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(r.doc.fileName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    r.stream.pipe(res);
+  }
+
+  @Post(':token/rsvp')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  rsvp(@Param('token') token: string, @Headers('x-invite-session') session: string | undefined, @Body() dto: InviteRsvpDto, @Req() req: Request) {
+    return this.invitees.rsvp(token, session, dto, req.ip ?? '');
   }
 }

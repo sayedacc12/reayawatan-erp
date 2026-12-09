@@ -335,6 +335,119 @@ describe('Comms, tasks and meetings', () => {
     await http.post(`${M}/m/${quiet.id}/cancel`).set(as(tok.admin)).send({ note: 'تأجيل' }).expect(201);
     expect(await kinds(quiet.refNo)).toEqual([]);
   });
+  it('invitee page: personal link with agenda and shared files, RSVP, view log; confidential meetings need a code', async () => {
+    const db = app.get(DataSource);
+    const I = '/api/public/meetings/invite';
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+    const linkOf = async (refNo: string, to: string) => {
+      const rows: { text: string }[] = await db.query(`SELECT text FROM mail_outbox WHERE to_email = $2 AND text LIKE '%' || $1 || '%' ORDER BY created_at DESC LIMIT 1`, [refNo, to]);
+      return /\/meetings\/invite\/([A-Za-z0-9_-]+)/.exec(rows[0]?.text ?? '')?.[1];
+    };
+    const body = (await http.post(`${M}/bodies`).set(as(tok.admin)).send({
+      kind: 'committee', code: 'CMT-INV', name: 'لجنة الاستثمار', quorumPercent: 50, isConfidential: false, isActive: true,
+      members: [
+        { type: 'user', userId: uid.manager, role: 'chair', voting: true },
+        { type: 'external', name: 'أ. هند الخارجية', role: 'member', email: 'hind@outside.test', voting: true },
+        { type: 'external', name: 'أ. سالم بلا وسيلة', role: 'member', voting: true },
+      ],
+    }).expect(201)).body;
+    const plan = { bodyId: body.id, title: 'مراجعة المحفظة', meetingType: 'ordinary', mode: 'hybrid', location: 'قاعة الاجتماعات', onlineLink: 'https://meet.example.org/abc', meetingDate: inDays(3), startTime: '10:00', agenda: ['أداء المحفظة', 'خطة الربع القادم'] };
+    let m = (await http.post(M).set(as(tok.admin)).send(plan).expect(201)).body;
+    const id = m.id;
+    // ملفان: واحد يظهر للمدعوين وآخر داخلي. الإظهار لأمين السر وحده
+    await http.post(`${M}/m/${id}/attachments`).set(as(tok.admin)).attach('file', pdf, 'تقرير المحفظة.pdf').expect(201);
+    m = (await http.post(`${M}/m/${id}/attachments`).set(as(tok.admin)).attach('file', pdf, 'مذكرة داخلية.pdf').expect(201)).body;
+    const [shared, internal] = m.attachments;
+    await http.put(`${M}/m/${id}/attachments/${shared.id}/share`).set(as(tok.outsider)).send({ shared: true }).expect(403);
+    m = (await http.put(`${M}/m/${id}/attachments/${shared.id}/share`).set(as(tok.admin)).send({ shared: true }).expect(200)).body;
+    expect(m.attachments.find((a: { id: string }) => a.id === shared.id).shared).toBe(true);
+    // لا رابط قبل اعتماد الخطة
+    const salem = m.attendees.find((a: { name: string }) => a.name === 'أ. سالم بلا وسيلة');
+    await http.post(`${M}/m/${id}/attendees/${salem.id}/invite-link`).set(as(tok.admin)).expect(409);
+
+    m = (await http.post(`${M}/m/${id}/submit`).set(as(tok.admin)).expect(201)).body;
+    expect(m.status).toBe('scheduled');
+    const token = (await linkOf(m.refNo, 'hind@outside.test'))!;
+    expect(token).toBeTruthy();
+    // الموظف صاحب الحساب يفتح الاجتماع من حسابه، فلا يصله رابط يتجاوز الدخول ولا يصدر له يدويًا
+    expect(await linkOf(m.refNo, 'manager@test.org')).toBeUndefined();
+    const mgr = m.attendees.find((a: { userId: string }) => a.userId === uid.manager);
+    await http.post(`${M}/m/${id}/attendees/${mgr.id}/invite-link`).set(as(tok.admin)).expect(400);
+    const page = (await http.get(`${I}/${token}`).expect(200)).body;
+    expect(page).toMatchObject({ needCode: false, title: 'مراجعة المحفظة', name: 'أ. هند الخارجية', location: 'قاعة الاجتماعات', onlineLink: 'https://meet.example.org/abc', canRsvp: true, rsvp: 'pending' });
+    expect(page.agenda.map((i: { title: string }) => i.title)).toEqual(['أداء المحفظة', 'خطة الربع القادم']);
+    expect(page.files).toEqual([expect.objectContaining({ id: shared.id, name: 'تقرير المحفظة.pdf' })]);
+    const dl = await http.get(`${I}/${token}/files/${shared.id}`).expect(200);
+    expect(dl.headers['content-disposition']).toMatch(/^attachment;/);
+    await http.get(`${I}/${token}/files/${internal.id}`).expect(404);
+    await http.get(`${I}/${'A'.repeat(43)}`).expect(404);
+    // الرد من الصفحة: الاعتذار يحتاج سببًا
+    await http.post(`${I}/${token}/rsvp`).send({ rsvp: 'declined' }).expect(400);
+    await http.post(`${I}/${token}/rsvp`).send({ rsvp: 'accepted', note: 'سأحضر عن بعد' }).expect(201);
+    m = (await http.get(`${M}/m/${id}`).set(as(tok.admin)).expect(200)).body;
+    expect(m.attendees.find((a: { name: string }) => a.name === 'أ. هند الخارجية')).toMatchObject({ rsvp: 'accepted', rsvpNote: 'سأحضر عن بعد', hasInviteLink: true });
+    // سجل الاطلاع لأمين السر فقط، ولا تراه جمعية أخرى
+    const views = (await http.get(`${M}/m/${id}/invite-views`).set(as(tok.admin)).expect(200)).body;
+    expect(views.map((v: { action: string }) => v.action).sort()).toEqual(['file', 'open', 'rsvp']);
+    expect(views.find((v: { action: string }) => v.action === 'file')).toMatchObject({ name: 'أ. هند الخارجية', fileName: 'تقرير المحفظة.pdf' });
+    await http.get(`${M}/m/${id}/invite-views`).set(as(tok.outsider)).expect(403);
+    const platform = await login('admin', 'Platform123');
+    await http.post('/api/platform/organizations').set(as(platform)).send({
+      name: 'جمعية ثالثة', slug: 'third-mtg', adminFullName: 'مدير ثالثة', adminEmail: 'third-mtg@test.org', adminPassword: 'Admin12345',
+    }).expect(201);
+    const third = await login('third-mtg@test.org', 'Admin12345', 'third-mtg');
+    await http.get(`${M}/m/${id}/invite-views`).set(as(third)).expect(404);
+    await http.post(`${M}/m/${id}/attendees/${salem.id}/invite-link`).set(as(third)).expect(404);
+    await http.put(`${M}/m/${id}/attachments/${shared.id}/share`).set(as(third)).send({ shared: false }).expect(404);
+
+    // من لا بريد له: يصدر له أمين السر رابطًا ينسخه، والرابط الجديد يلغي السابق
+    const l1 = (await http.post(`${M}/m/${id}/attendees/${salem.id}/invite-link`).set(as(tok.admin)).expect(201)).body;
+    const l2 = (await http.post(`${M}/m/${id}/attendees/${salem.id}/invite-link`).set(as(tok.admin)).expect(201)).body;
+    await http.get(`${I}/${l1.url.split('/').pop()}`).expect(404);
+    expect((await http.get(`${I}/${l2.url.split('/').pop()}`).expect(200)).body.name).toBe('أ. سالم بلا وسيلة');
+    await http.post(`${M}/m/${id}/attendees/${salem.id}/invite-link`).set(as(tok.outsider)).expect(403);
+
+    // تغيير الموعد يصدر رابطًا جديدًا ويُبطل القديم
+    await http.put(`${M}/m/${id}`).set(as(tok.admin)).send({ ...plan, startTime: '12:00' }).expect(200);
+    await http.get(`${I}/${token}`).expect(404);
+    const token2 = (await linkOf(m.refNo, 'hind@outside.test'))!;
+    expect(token2).not.toBe(token);
+    expect((await http.get(`${I}/${token2}`).expect(200)).body.startTime).toBe('12:00');
+    // الإلغاء: تبقى الصفحة تخبر بالإلغاء بلا ملفات
+    await http.post(`${M}/m/${id}/cancel`).set(as(tok.admin)).send({ note: 'تأجيل' }).expect(201);
+    const cancelled = (await http.get(`${I}/${token2}`).expect(200)).body;
+    expect(cancelled).toMatchObject({ cancelled: true });
+    expect(cancelled.files).toBeUndefined();
+    await http.get(`${I}/${token2}/files/${shared.id}`).expect(404);
+
+    // الاجتماع السري: لا تفاصيل ولا ملفات قبل رمز التحقق، والرمز لمرة واحدة
+    const secret = (await http.post(M).set(as(tok.admin)).send({ ...plan, title: 'صفقة سرية', isConfidential: true }).expect(201)).body;
+    const sm = (await http.post(`${M}/m/${secret.id}/attachments`).set(as(tok.admin)).attach('file', pdf, 'عرض سري.pdf').expect(201)).body;
+    await http.put(`${M}/m/${secret.id}/attachments/${sm.attachments[0].id}/share`).set(as(tok.admin)).send({ shared: true }).expect(200);
+    const s2 = (await http.post(`${M}/m/${secret.id}/submit`).set(as(tok.admin)).expect(201)).body;
+    const st = (await linkOf(s2.refNo, 'hind@outside.test'))!;
+    const locked = (await http.get(`${I}/${st}`).expect(200)).body;
+    expect(locked).toMatchObject({ needCode: true, confidential: true, channels: { email: 'h•••@outside.test' } });
+    expect(locked.title).toBeUndefined();
+    await http.get(`${I}/${st}/files/${sm.attachments[0].id}`).expect(403);
+    await http.post(`${I}/${st}/rsvp`).send({ rsvp: 'accepted' }).expect(403);
+    // المحاولات المتزامنة لا تتجاوز حد الخمس محاولات
+    await Promise.all(Array.from({ length: 4 }, () => http.post(`${I}/${st}/verify`).send({ code: '000000' }).expect(403)));
+    const [{ invite_failures: fails }] = await db.query(`SELECT invite_failures FROM mtg_attendees WHERE name = 'أ. هند الخارجية' AND meeting_id = $1`, [secret.id]);
+    expect(fails).toBe(4);
+    await db.query(`UPDATE mtg_attendees SET invite_failures = 0 WHERE meeting_id = $1`, [secret.id]);
+    await http.post(`${I}/${st}/code`).expect(201);
+    await http.post(`${I}/${st}/code`).expect(400);
+    const [codeMail] = await db.query(`SELECT text FROM mail_outbox WHERE kind = 'meeting-invite-code' AND to_email = 'hind@outside.test' ORDER BY created_at DESC LIMIT 1`);
+    const code = /هو: (\d{6})/.exec(codeMail.text)![1];
+    const { session } = (await http.post(`${I}/${st}/verify`).send({ code }).expect(201)).body;
+    await http.post(`${I}/${st}/verify`).send({ code }).expect(403);
+    const open = (await http.get(`${I}/${st}`).set('x-invite-session', session).expect(200)).body;
+    expect(open).toMatchObject({ needCode: false, title: 'صفقة سرية' });
+    await http.get(`${I}/${st}/files/${sm.attachments[0].id}`).set('x-invite-session', session).expect(200);
+    await http.get(`${I}/${st}/files/${sm.attachments[0].id}`).set('x-invite-session', 'x'.repeat(32)).expect(403);
+  });
+
   it('dissolving a body: deleted if it never met, ended (kept with its archive) if it has meetings', async () => {
     const make = async (code: string) => (await http.post(`${M}/bodies`).set(as(tok.admin)).send({
       kind: 'committee', code, name: `لجنة ${code}`, quorumPercent: 50, isConfidential: false, isActive: true,

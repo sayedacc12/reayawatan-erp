@@ -16,6 +16,7 @@ export class SettingsDto {
   @IsOptional() @IsBoolean() notifyEnabled?: boolean;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(7) remindDays?: number;
   @IsOptional() @IsBoolean() signRemind?: boolean;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(60) inviteLinkDays?: number;
 }
 
 export class BodyMemberDto {
@@ -132,4 +133,17 @@ export class PublicSignDto {
   @IsIn(['sign', 'abstain'], { message: 'اختر: توقيع أو امتناع' }) decision!: 'sign' | 'abstain';
   @Matches(/^\d{6}$/, { message: 'رمز التحقق 6 أرقام' }) code!: string;
   @Nullable() @trim() @IsString() @MaxLength(1000) reason?: string | null;
+}
+
+export class InviteRsvpDto {
+  @IsIn(['accepted', 'declined', 'tentative'], { message: 'اختر الرد' }) rsvp!: 'accepted' | 'declined' | 'tentative';
+  @Nullable() @trim() @IsString() @MaxLength(500) note?: string | null;
+}
+
+export class InviteCodeDto {
+  @Matches(/^\d{6}$/, { message: 'الرمز 6 أرقام' }) code!: string;
+}
+
+export class ShareFileDto {
+  @IsBoolean() shared!: boolean;
 }

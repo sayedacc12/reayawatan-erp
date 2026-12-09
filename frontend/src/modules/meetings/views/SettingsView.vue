@@ -12,7 +12,7 @@ import StarterSettings from '../../../components/StarterSettings.vue';
 const route = useRoute();
 const toast = useToast();
 const tab = ref<'general' | 'permissions'>(route.query.tab === 'permissions' ? 'permissions' : 'general');
-const f = reactive({ signDays: 5, taskDays: 30, defaultQuorum: 51, minutesFooter: '', notifyEnabled: true, remindDays: 1, signRemind: true });
+const f = reactive({ signDays: 5, taskDays: 30, defaultQuorum: 51, minutesFooter: '', notifyEnabled: true, remindDays: 1, signRemind: true, inviteLinkDays: 7 });
 const busy = ref(false);
 const error = ref('');
 onMounted(async () => {
@@ -65,6 +65,14 @@ async function save() {
         تصل الرسائل بالبريد لمن له بريد. ولإرسالها بالرسائل النصية أو الواتساب أيضًا، فعّل أحداث «دعوات الاجتماعات» و«التذكير بالاجتماع» و«رابط توقيع المحضر» من
         <RouterLink to="/settings/messaging">إعدادات الرسائل</RouterLink>.
         يُرسل لمن هو خارج النظام رابط التوقيع ورمز التحقق كلٌّ في رسالة منفصلة، ومن لا بريد له ولا جوال يصدر له أمين السر الرابط يدويًا كما هو الآن.
+      </p>
+      <p class="cm-sec" style="margin-top: 6px">صفحة الدعوة للمدعوين</p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 12px">
+        <label class="field"><span>صلاحية رابط الدعوة بعد تاريخ الاجتماع (يوم)</span><input v-model.number="f.inviteLinkDays" type="number" min="0" max="60" class="input" /></label>
+      </div>
+      <p class="pm-muted" style="font-size: .8rem; margin: 0 0 10px">
+        يصل مع الدعوة رابط شخصي لكل مدعو ليس له حساب في النظام (الأعضاء والمدعوون من الخارج)، أما الموظفون فيفتحون الاجتماع من حساباتهم. يفتح الرابط صفحة فيها الموعد وجدول الأعمال والملفات التي اخترت إظهارها، ويؤكد منها المدعو حضوره.
+        الاجتماع السري يطلب رمز تحقق يصل إلى بريد المدعو أو جواله. ويُسجل من فتح الصفحة ومن نزّل كل ملف.
       </p>
       <label class="field"><span>تذييل المحضر المطبوع</span><textarea v-model="f.minutesFooter" class="input" rows="3" placeholder="مثال: يُحفظ هذا المحضر لدى أمانة المجلس، ويمكن التحقق منه برمز التحقق" /></label>
       <div class="alert" style="background: #eef2ff; color: #3730a3">

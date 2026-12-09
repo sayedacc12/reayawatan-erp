@@ -273,6 +273,7 @@ export class MeetingsService {
         attendance: a.attendance, attendanceLabel: a.attendance ? ATT_AR[a.attendance] : null, checkedInAt: a.checkedInAt,
         signStatus: a.signStatus, signLabel: SIGN_AR[a.signStatus], signedAt: a.signedAt, signMethod: a.signMethod, signReason: a.signReason,
         hasSignLink: !!a.signTokenHash && !!a.signLinkExpires && a.signLinkExpires > new Date(),
+        hasInviteLink: manage && !!a.inviteTokenHash && !!a.inviteExpires && a.inviteExpires > new Date(),
       })),
       agenda: items.map((i) => ({
         id: i.id, seq: i.seq, title: i.title, description: i.description, presenterName: i.presenterName, durationMinutes: i.durationMinutes, discussion: i.discussion, status: i.status,
